@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const APP_VERSION = "2.13.1";
+  const APP_VERSION = "2.14.0";
   const OFFLINE_QUEUE_KEY = "gastos-da-casa-offline-v2";
   const THEME_STORAGE_KEY = "gastos-da-casa-theme";
   const LAST_FORMA_KEY = "gastos-da-casa-last-forma";
@@ -186,7 +186,44 @@
     notasList: document.querySelector("#notas-list"),
     photoOverlay: document.querySelector("#photo-overlay"),
     photoOverlayImg: document.querySelector("#photo-overlay-img"),
-    photoOverlayClose: document.querySelector("#photo-overlay-close")
+    photoOverlayClose: document.querySelector("#photo-overlay-close"),
+    contasScreen: document.querySelector("#contas-screen"),
+    backContasButton: document.querySelector("#back-contas-button"),
+    contasPrevButton: document.querySelector("#contas-prev-button"),
+    contasNextButton: document.querySelector("#contas-next-button"),
+    contasPeriod: document.querySelector("#contas-period"),
+    contasProgressLabel: document.querySelector("#contas-progress-label"),
+    contasProgressBar: document.querySelector("#contas-progress-bar"),
+    contasTotal: document.querySelector("#contas-total"),
+    contasPaid: document.querySelector("#contas-paid"),
+    contasOpen: document.querySelector("#contas-open"),
+    contasMessage: document.querySelector("#contas-message"),
+    contasPixMeta: document.querySelector("#contas-pix-meta"),
+    contasPixList: document.querySelector("#contas-pix-list"),
+    contasCreditoMeta: document.querySelector("#contas-credito-meta"),
+    contasCreditoList: document.querySelector("#contas-credito-list"),
+    contasAddButton: document.querySelector("#contas-add-button"),
+    contaForm: document.querySelector("#conta-form"),
+    contaFormTitle: document.querySelector("#conta-form-title"),
+    contaNome: document.querySelector("#conta-nome"),
+    contaValor: document.querySelector("#conta-valor"),
+    contaForma: document.querySelector("#conta-forma"),
+    contaDia: document.querySelector("#conta-dia"),
+    contaOrcamento: document.querySelector("#conta-orcamento"),
+    contaFormMessage: document.querySelector("#conta-form-message"),
+    contaDeleteButton: document.querySelector("#conta-delete-button"),
+    contaCancelButton: document.querySelector("#conta-cancel-button"),
+    contaSaveButton: document.querySelector("#conta-save-button"),
+    contaPayOverlay: document.querySelector("#conta-pay-overlay"),
+    contaPayForm: document.querySelector("#conta-pay-form"),
+    contaPayMonth: document.querySelector("#conta-pay-month"),
+    contaPayTitle: document.querySelector("#conta-pay-title"),
+    contaPayInfo: document.querySelector("#conta-pay-info"),
+    contaPayValue: document.querySelector("#conta-pay-value"),
+    contaPayUpdate: document.querySelector("#conta-pay-update"),
+    contaPayMessage: document.querySelector("#conta-pay-message"),
+    contaPayCancel: document.querySelector("#conta-pay-cancel"),
+    contaPaySave: document.querySelector("#conta-pay-save")
   };
 
   let supabaseClient = null;
@@ -220,6 +257,15 @@
   let sessionNetworkProblem = false;
   let capturedFlashTimer = null;
   const localThumbUrls = new Map();
+  let contasFixas = [];
+  let contasBaixas = [];
+  let contasMes = "";
+  let contasLoaded = false;
+  let contasLoadError = "";
+  let contasLoadPromise = null;
+  let editingContaId = null;
+  let payingContaId = null;
+  const contasBusy = new Set();
 
   const moneyFormatter = new Intl.NumberFormat("pt-BR", {
     style: "currency",
@@ -232,6 +278,7 @@
   });
 
   const dateOnlyFormatter = new Intl.DateTimeFormat("pt-BR", { dateStyle: "short" });
+  const dayMonthFormatter = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit" });
 
   // ---- Competência (mês da fatura) ----------------------------------------
   // A competência é sempre representada como "AAAA-MM-01" para evitar as
@@ -525,7 +572,7 @@
 
   function showAppScreen(screenName) {
     const dataScreens = ["history", "dashboard", "report", "card", "notas"];
-    const target = dataScreens.includes(screenName) ? screenName : "entry";
+    const target = dataScreens.includes(screenName) || screenName === "contas" ? screenName : "entry";
     activeScreen = target;
 
     elements.entryScreen.classList.toggle("hidden", target !== "entry");
@@ -534,7 +581,19 @@
     elements.reportScreen.classList.toggle("hidden", target !== "report");
     elements.cardScreen.classList.toggle("hidden", target !== "card");
     elements.notasScreen.classList.toggle("hidden", target !== "notas");
+    elements.contasScreen.classList.toggle("hidden", target !== "contas");
     syncActiveNav();
+
+    // Contas fixas: mostra o que já está em memória e confere no banco a cada abertura
+    // (um lançamento excluído em Lançamentos volta a conta para "a pagar").
+    if (target === "contas") {
+      renderContas();
+      void loadContasFixas();
+      // Pessoas (quem pagou) e ciclo do cartão (fatura das contas no crédito) vêm do loadRecent.
+      if (historyNeedsRefresh) void loadRecent();
+      window.scrollTo({ top: 0, behavior: "auto" });
+      return;
+    }
 
     if (dataScreens.includes(target)) {
       // As fotos guardadas no aparelho aparecem já, sem esperar a rede.
@@ -568,10 +627,10 @@
       }
     });
 
-    // Relatório, Cartão e Notas ficam no "Mais" da barra inferior do celular.
+    // Relatório, Cartão, Contas fixas e Notas ficam no "Mais" da barra inferior do celular.
     elements.bottomNavMore?.classList.toggle(
       "is-active",
-      ["report", "card", "notas"].includes(activeScreen)
+      ["report", "card", "contas", "notas"].includes(activeScreen)
     );
   }
 
@@ -1475,6 +1534,586 @@
   }
 
   // ---- Foto da nota (capturar agora, completar depois) -------------------
+  // ---- Contas fixas (v2.14) ------------------------------------------------
+  // Cada conta tem um valor fixo de referência e a forma em que cai (PIX ou
+  // crédito). Dar o check cria um lançamento normal em gastos, ligado à conta e
+  // ao mês (conta_fixa_id + conta_fixa_mes): é essa ligação que mostra a conta
+  // como paga, e excluir o lançamento volta a conta para "a pagar".
+  const CONTAS_SELECT = "id,nome,valor,forma,orcamento,dia_vencimento,ativa,criado_em";
+  const CONTAS_BAIXA_SELECT = "id,user_id,valor,forma,ocorrido_em,competencia,conta_fixa_id,conta_fixa_mes";
+  const EXPENSE_SELECT_WITH_CONTA =
+    "id,user_id,gasto,valor,forma,parcelas,orcamento,ocorrido_em,observacao,data_compra,competencia," +
+    "grupo_parcelamento,parcela_num,parcela_total,foto_path,conta_fixa_id,conta_fixa_mes";
+  const CONTAS_SETUP_MESSAGE =
+    "Falta atualizar o banco para usar as contas fixas: rode uma vez o arquivo " +
+    "atualizacao-banco-v2.14.sql no SQL Editor do Supabase e abra esta tela de novo.";
+
+  function formaLabel(forma) {
+    return forma === "NUBANK" ? "crédito (Nubank)" : forma;
+  }
+
+  function formatMoneyValue(value) {
+    return Number(value).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  // Tabela ou coluna ainda não criada: o SQL da v2.14 não foi rodado.
+  function isContasSetupError(error) {
+    const code = String(error?.code || "").toUpperCase();
+    const message = String(error?.message || "").toLowerCase();
+    return ["42P01", "42703", "PGRST204", "PGRST205"].includes(code) ||
+      message.includes("schema cache") ||
+      (message.includes("does not exist") && message.includes("conta"));
+  }
+
+  function contaBaixa(contaId, mes) {
+    return contasBaixas.find(
+      (baixa) => baixa.conta_fixa_id === contaId && sameCompetencia(baixa.conta_fixa_mes, mes)
+    ) || null;
+  }
+
+  // Uma conta aparece a partir do mês em que foi cadastrada; meses com baixa sempre mostram a conta.
+  function contasDoMes(mes) {
+    return contasFixas
+      .filter((conta) => {
+        if (contaBaixa(conta.id, mes)) return true;
+        if (conta.ativa === false) return false;
+        return !competenciaIsAfter(competenciaMonthISO(conta.criado_em), mes);
+      })
+      .sort((a, b) => {
+        const diaA = Number(a.dia_vencimento) || 99;
+        const diaB = Number(b.dia_vencimento) || 99;
+        return diaA - diaB || String(a.nome).localeCompare(String(b.nome), "pt-BR");
+      });
+  }
+
+  // Situação da conta no mês: paga, vence, vence hoje, venceu ou atrasada.
+  function contaStatus(conta, baixa, mes) {
+    if (baixa) {
+      const paidDate = new Date(baixa.ocorrido_em);
+      const dateLabel = Number.isNaN(paidDate.getTime()) ? "" : ` ${dayMonthFormatter.format(paidDate)}`;
+      return { text: `Pago${dateLabel} · ${getMemberLabel(baixa.user_id)}`, tone: "paid" };
+    }
+
+    const dia = Number(conta.dia_vencimento) || 0;
+    const atual = competenciaMonthISO(new Date());
+    if (competenciaIsAfter(atual, mes)) {
+      return { text: dia ? `Atrasada · venceu dia ${dia}` : "Atrasada", tone: "late" };
+    }
+    if (!dia) return { text: "A pagar", tone: "" };
+    if (sameCompetencia(mes, atual)) {
+      const hoje = new Date().getDate();
+      if (hoje > dia) return { text: `Venceu dia ${dia}`, tone: "late" };
+      if (hoje === dia) return { text: "Vence hoje", tone: "today" };
+    }
+    return { text: `Vence dia ${dia}`, tone: "" };
+  }
+
+  function contaRowHtml(conta) {
+    const baixa = contaBaixa(conta.id, contasMes);
+    const busy = contasBusy.has(conta.id);
+    const status = contaStatus(conta, baixa, contasMes);
+    const id = escapeHtml(conta.id);
+    const nome = escapeHtml(conta.nome);
+    const valorFixo = Number(conta.valor || 0);
+    const extraForma = !["PIX", "NUBANK"].includes(conta.forma) ? ` · ${escapeHtml(conta.forma)}` : "";
+    const categoria = conta.orcamento && conta.orcamento !== "Custo Fixo"
+      ? ` · ${escapeHtml(conta.orcamento)}`
+      : "";
+
+    const valueHtml = baixa
+      ? `<span class="conta-value is-paid">${moneyFormatter.format(Number(baixa.valor || 0))}</span>`
+      : `<button type="button" class="conta-value" data-conta-pay="${id}" ${busy ? "disabled" : ""}
+           aria-label="Dar baixa em ${nome} com outro valor">
+           <strong>${valorFixo > 0 ? moneyFormatter.format(valorFixo) : "Informar"}</strong>
+           <small>${valorFixo > 0 ? "outro valor" : "valor"}</small>
+         </button>`;
+
+    return `
+      <div class="conta-item${baixa ? " is-paid" : ""}${busy ? " is-busy" : ""}">
+        <button type="button" class="conta-check" data-conta-check="${id}" aria-pressed="${baixa ? "true" : "false"}"
+          ${busy ? "disabled" : ""}
+          aria-label="${baixa ? `Desmarcar ${nome}` : `Marcar ${nome} como paga`}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"></path></svg>
+        </button>
+        <div class="conta-main">
+          <strong>${nome}</strong>
+          <span class="conta-status ${status.tone}">${escapeHtml(status.text)}${extraForma}${categoria}</span>
+        </div>
+        ${valueHtml}
+        <button type="button" class="conta-edit" data-conta-edit="${id}" aria-label="Editar ${nome}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
+        </button>
+      </div>`;
+  }
+
+  function renderContaGroup(list, meta, contas, emptyText) {
+    if (!contasLoaded) {
+      list.innerHTML = contasLoadError
+        ? ""
+        : '<p class="empty-state">Carregando contas...</p>';
+      meta.textContent = "";
+      return;
+    }
+
+    const pagas = contas.filter((conta) => contaBaixa(conta.id, contasMes));
+    const falta = contas
+      .filter((conta) => !contaBaixa(conta.id, contasMes))
+      .reduce((sum, conta) => sum + Number(conta.valor || 0), 0);
+    meta.textContent = contas.length
+      ? `${pagas.length} de ${contas.length} pagas` + (falta > 0.004 ? ` · falta ${moneyFormatter.format(falta)}` : "")
+      : "";
+    list.innerHTML = contas.length
+      ? contas.map(contaRowHtml).join("")
+      : `<p class="empty-state">${emptyText}</p>`;
+  }
+
+  function renderContas() {
+    if (!contasMes) contasMes = competenciaMonthISO(new Date());
+    elements.contasPeriod.textContent = competenciaLabel(contasMes);
+
+    let message = "";
+    if (contasLoadError === "setup") {
+      message = CONTAS_SETUP_MESSAGE;
+    } else if (contasLoadError) {
+      message = `Não foi possível carregar as contas fixas: ${contasLoadError}`;
+    }
+    elements.contasMessage.textContent = message;
+    elements.contasMessage.classList.toggle("hidden", !message);
+    elements.contasAddButton.disabled = contasLoadError === "setup";
+
+    const contas = contasDoMes(contasMes);
+    const pix = contas.filter((conta) => conta.forma !== "NUBANK");
+    const credito = contas.filter((conta) => conta.forma === "NUBANK");
+
+    let previsto = 0;
+    let pago = 0;
+    let pagas = 0;
+    contas.forEach((conta) => {
+      const baixa = contaBaixa(conta.id, contasMes);
+      if (baixa) {
+        pagas += 1;
+        pago += Number(baixa.valor || 0);
+        previsto += Number(baixa.valor || 0);
+      } else {
+        previsto += Number(conta.valor || 0);
+      }
+    });
+    const falta = Math.max(0, Math.round((previsto - pago) * 100) / 100);
+
+    elements.contasTotal.textContent = moneyFormatter.format(previsto);
+    elements.contasPaid.textContent = moneyFormatter.format(pago);
+    elements.contasOpen.textContent = contas.length && falta < 0.005
+      ? "Tudo pago ✓"
+      : moneyFormatter.format(falta);
+    elements.contasOpen.classList.toggle("pending", falta >= 0.005);
+    elements.contasProgressLabel.textContent = contas.length
+      ? `${pagas} de ${contas.length} ${contas.length === 1 ? "conta paga" : "contas pagas"}`
+      : contasLoaded ? "Nenhuma conta neste mês" : "—";
+    elements.contasProgressBar.style.width = contas.length
+      ? `${Math.round((pagas / contas.length) * 100)}%`
+      : "0%";
+
+    renderContaGroup(
+      elements.contasPixList,
+      elements.contasPixMeta,
+      pix,
+      "Nenhuma conta no PIX. Cadastre em “+ Nova conta fixa”."
+    );
+    renderContaGroup(
+      elements.contasCreditoList,
+      elements.contasCreditoMeta,
+      credito,
+      "Nenhuma conta no crédito. Ex.: Netflix, Spotify, seguro no cartão."
+    );
+  }
+
+  async function loadContasFixas() {
+    if (!supabaseClient || !currentSession) return;
+    if (contasLoadPromise) return contasLoadPromise;
+
+    contasLoadPromise = (async () => {
+      try {
+        const [contasResult, baixasResult] = await Promise.all([
+          supabaseClient.from("contas_fixas").select(CONTAS_SELECT).order("nome", { ascending: true }),
+          supabaseClient.from("gastos").select(CONTAS_BAIXA_SELECT).not("conta_fixa_id", "is", null)
+        ]);
+        if (contasResult.error) throw contasResult.error;
+        if (baixasResult.error) throw baixasResult.error;
+
+        contasFixas = contasResult.data || [];
+        contasBaixas = baixasResult.data || [];
+        contasLoaded = true;
+        contasLoadError = "";
+      } catch (error) {
+        console.error("Erro ao carregar contas fixas:", error);
+        if (isContasSetupError(error)) {
+          contasLoadError = "setup";
+        } else if (isNetworkError(error) || !navigator.onLine) {
+          // Sem internet: continua mostrando o que já estava carregado.
+          contasLoadError = contasLoaded ? "" : "sem internet.";
+          if (contasLoaded) showToast("Sem internet: mostrando as contas da última atualização.");
+        } else {
+          contasLoadError = error?.message || "erro desconhecido.";
+        }
+      } finally {
+        contasLoadPromise = null;
+        renderContas();
+      }
+    })();
+
+    return contasLoadPromise;
+  }
+
+  // Um lançamento criado ou excluído pelas contas fixas atualiza as outras telas sem recarregar tudo.
+  function refreshExpenseViews() {
+    populateHistoryFilters();
+    applyHistoryFilters();
+    populateDashboardFilters();
+    renderDashboard();
+    populateReportFilters();
+    renderReport();
+    renderCard();
+  }
+
+  // Data do lançamento: agora, no mês atual; nos outros meses, o dia do vencimento daquele mês.
+  function contaPaymentDate(conta, mes) {
+    const now = new Date();
+    if (sameCompetencia(mes, competenciaMonthISO(now))) return now;
+    const { year, month } = competenciaParts(mes);
+    const lastDay = new Date(year, month, 0).getDate();
+    const day = Math.min(Number(conta.dia_vencimento) || 1, lastDay);
+    return new Date(year, month - 1, day, 12, 0, 0);
+  }
+
+  async function pagarConta(conta, valor, atualizarFixo = false) {
+    if (!navigator.onLine) {
+      showToast("Sem internet: dê baixa quando a conexão voltar.");
+      return false;
+    }
+    if (!supabaseClient || !currentSession?.user) {
+      showToast("Conectando... tente de novo em instantes.");
+      return false;
+    }
+    if (contasBusy.has(conta.id)) return false;
+
+    const mes = contasMes;
+    contasBusy.add(conta.id);
+    renderContas();
+
+    try {
+      const occurredAt = contaPaymentDate(conta, mes);
+      const isNubank = conta.forma === "NUBANK";
+      const cfg = cardConfig || DEFAULT_CARD_CONFIG;
+      const competencia = isNubank
+        ? competenciaFromPurchase(occurredAt, cfg.dia_fechamento, cfg.dia_vencimento)
+        : mes;
+
+      const payload = {
+        gasto: conta.nome,
+        valor,
+        forma: conta.forma,
+        parcelas: isNubank ? 1 : 0,
+        orcamento: ALLOWED_BUDGET_CATEGORIES.has(conta.orcamento) ? conta.orcamento : "Custo Fixo",
+        ocorrido_em: occurredAt.toISOString(),
+        data_compra: occurredAt.toISOString(),
+        competencia,
+        parcela_num: 1,
+        parcela_total: 1,
+        observacao: `Conta fixa de ${competenciaLabel(mes).toLowerCase()}`,
+        foto_path: null,
+        client_id: randomUuid(),
+        conta_fixa_id: conta.id,
+        conta_fixa_mes: mes
+      };
+
+      const { data, error } = await supabaseClient
+        .from("gastos")
+        .insert(payload)
+        .select(EXPENSE_SELECT_WITH_CONTA)
+        .single();
+      if (error) throw error;
+
+      contasBaixas.push(data);
+      if (!historyNeedsRefresh) {
+        allExpenses = [{ ...data, competencia: data.competencia || competencia }, ...allExpenses];
+        refreshExpenseViews();
+      }
+
+      if (atualizarFixo && Math.abs(valor - Number(conta.valor || 0)) > 0.004) {
+        const { error: updateError } = await supabaseClient
+          .from("contas_fixas")
+          .update({ valor, atualizado_em: new Date().toISOString() })
+          .eq("id", conta.id);
+        if (updateError) {
+          showToast(`Baixa feita, mas o valor fixo não mudou: ${updateError.message}`);
+          return true;
+        }
+        conta.valor = valor;
+      }
+
+      showToast(`${conta.nome}: ${moneyFormatter.format(valor)} no ${formaLabel(conta.forma)}. Lançado!`);
+      return true;
+    } catch (error) {
+      console.error("Erro ao dar baixa na conta fixa:", error);
+      if (error?.code === "23505") {
+        showToast("Essa conta já tinha baixa neste mês.");
+        void loadContasFixas();
+        return true;
+      }
+      if (isContasSetupError(error)) {
+        contasLoadError = "setup";
+        showToast("Falta rodar o SQL da versão 2.14 no Supabase.");
+        return false;
+      }
+      showToast(`Não foi possível dar baixa: ${error?.message || "erro desconhecido"}`);
+      return false;
+    } finally {
+      contasBusy.delete(conta.id);
+      renderContas();
+    }
+  }
+
+  async function desfazerBaixa(conta, baixa) {
+    if (!navigator.onLine) {
+      showToast("Sem internet: não é possível desmarcar agora.");
+      return;
+    }
+
+    const confirmed = await askConfirmation(
+      `Desmarcar "${conta.nome}" de ${competenciaLabel(baixa.conta_fixa_mes).toLowerCase()}? ` +
+      `O lançamento de ${moneyFormatter.format(Number(baixa.valor || 0))} será excluído.`
+    );
+    if (!confirmed) return;
+
+    contasBusy.add(conta.id);
+    renderContas();
+    try {
+      const { error } = await supabaseClient.from("gastos").delete().eq("id", baixa.id);
+      if (error) throw error;
+
+      contasBaixas = contasBaixas.filter((item) => item.id !== baixa.id);
+      if (allExpenses.some((expense) => expense.id === baixa.id)) {
+        allExpenses = allExpenses.filter((expense) => expense.id !== baixa.id);
+        if (editingExpenseId === baixa.id) exitEditMode();
+        refreshExpenseViews();
+      }
+      showToast(`${conta.nome} voltou para "a pagar".`);
+    } catch (error) {
+      console.error("Erro ao desfazer baixa:", error);
+      showToast(`Não foi possível desmarcar: ${error?.message || "erro desconhecido"}`);
+    } finally {
+      contasBusy.delete(conta.id);
+      renderContas();
+    }
+  }
+
+  function handleContasListClick(event) {
+    const checkButton = event.target.closest("[data-conta-check]");
+    const payButton = event.target.closest("[data-conta-pay]");
+    const editButton = event.target.closest("[data-conta-edit]");
+    const id = checkButton?.dataset.contaCheck || payButton?.dataset.contaPay || editButton?.dataset.contaEdit;
+    if (!id) return;
+
+    const conta = contasFixas.find((item) => String(item.id) === id);
+    if (!conta) return;
+
+    if (editButton) {
+      showContaForm(conta);
+      return;
+    }
+
+    if (payButton) {
+      openContaPay(conta);
+      return;
+    }
+
+    // Check: só marca como paga com o valor fixo (ou desmarca, se já estava paga).
+    const baixa = contaBaixa(conta.id, contasMes);
+    if (baixa) {
+      void desfazerBaixa(conta, baixa);
+    } else if (Number(conta.valor || 0) > 0) {
+      void pagarConta(conta, Number(conta.valor));
+    } else {
+      openContaPay(conta);
+    }
+  }
+
+  function openContaPay(conta) {
+    payingContaId = conta.id;
+    const valorFixo = Number(conta.valor || 0);
+    elements.contaPayMonth.textContent = competenciaLabel(contasMes).toUpperCase();
+    elements.contaPayTitle.textContent = conta.nome;
+    elements.contaPayInfo.textContent =
+      `Cai no ${formaLabel(conta.forma)} · ${conta.orcamento || "Custo Fixo"}` +
+      (valorFixo > 0 ? ` · valor fixo ${moneyFormatter.format(valorFixo)}` : "");
+    elements.contaPayValue.value = valorFixo > 0 ? formatMoneyValue(valorFixo) : "";
+    elements.contaPayUpdate.checked = false;
+    setMessage(elements.contaPayMessage);
+    elements.contaPayOverlay.classList.remove("hidden");
+    window.setTimeout(() => {
+      elements.contaPayValue.focus();
+      elements.contaPayValue.select();
+    }, 0);
+  }
+
+  function closeContaPay() {
+    payingContaId = null;
+    elements.contaPayOverlay.classList.add("hidden");
+  }
+
+  async function handleContaPaySubmit(event) {
+    event.preventDefault();
+    const conta = contasFixas.find((item) => item.id === payingContaId);
+    if (!conta) {
+      closeContaPay();
+      return;
+    }
+
+    const valor = parseMoney(elements.contaPayValue.value);
+    if (!Number.isFinite(valor) || valor <= 0) {
+      setMessage(elements.contaPayMessage, "Informe um valor maior que zero.", "error");
+      elements.contaPayValue.focus();
+      return;
+    }
+
+    setLoading(elements.contaPaySave, true, "Salvando...", "Marcar como paga");
+    const ok = await pagarConta(conta, valor, elements.contaPayUpdate.checked);
+    setLoading(elements.contaPaySave, false, "Salvando...", "Marcar como paga");
+    if (ok) closeContaPay();
+  }
+
+  function showContaForm(conta = null) {
+    editingContaId = conta?.id || null;
+    elements.contaFormTitle.textContent = conta ? "Editar conta fixa" : "Nova conta fixa";
+    elements.contaNome.value = conta?.nome || "";
+    elements.contaValor.value = conta && Number(conta.valor) > 0 ? formatMoneyValue(conta.valor) : "";
+    elements.contaForma.value = conta?.forma || "PIX";
+    elements.contaDia.value = conta?.dia_vencimento || "";
+    elements.contaOrcamento.value = conta?.orcamento || "Custo Fixo";
+    elements.contaDeleteButton.classList.toggle("hidden", !conta);
+    elements.contaSaveButton.textContent = conta ? "Salvar alterações" : "Salvar";
+    setMessage(elements.contaFormMessage);
+    elements.contaForm.classList.remove("hidden");
+    elements.contasAddButton.classList.add("hidden");
+    elements.contaForm.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    window.setTimeout(() => elements.contaNome.focus({ preventScroll: true }), 0);
+  }
+
+  function hideContaForm() {
+    editingContaId = null;
+    elements.contaForm.classList.add("hidden");
+    elements.contasAddButton.classList.remove("hidden");
+    setMessage(elements.contaFormMessage);
+  }
+
+  async function saveConta(event) {
+    event.preventDefault();
+    setMessage(elements.contaFormMessage);
+
+    const nome = elements.contaNome.value.trim();
+    const valorTexto = elements.contaValor.value.trim();
+    const valor = valorTexto ? parseMoney(valorTexto) : 0;
+    const forma = elements.contaForma.value;
+    const diaTexto = String(elements.contaDia.value || "").trim();
+    const dia = diaTexto ? Number(diaTexto) : null;
+    const orcamento = elements.contaOrcamento.value;
+
+    if (!nome) {
+      setMessage(elements.contaFormMessage, "Informe o nome da conta.", "error");
+      elements.contaNome.focus();
+      return;
+    }
+    if (!Number.isFinite(valor) || valor < 0) {
+      setMessage(elements.contaFormMessage, "Informe um valor válido (ou deixe em branco se varia muito).", "error");
+      elements.contaValor.focus();
+      return;
+    }
+    if (!ALLOWED_PAYMENT_METHODS.has(forma)) {
+      setMessage(elements.contaFormMessage, "Escolha onde a conta cai.", "error");
+      return;
+    }
+    if (dia !== null && (!Number.isInteger(dia) || dia < 1 || dia > 31)) {
+      setMessage(elements.contaFormMessage, "O dia do vencimento vai de 1 a 31.", "error");
+      elements.contaDia.focus();
+      return;
+    }
+    if (!ALLOWED_BUDGET_CATEGORIES.has(orcamento)) {
+      setMessage(elements.contaFormMessage, "Escolha uma categoria.", "error");
+      return;
+    }
+    if (!navigator.onLine || !supabaseClient || !currentSession?.user) {
+      setMessage(elements.contaFormMessage, "Sem conexão: tente de novo quando a internet voltar.", "error");
+      return;
+    }
+
+    const payload = {
+      nome,
+      valor,
+      forma,
+      orcamento,
+      dia_vencimento: dia,
+      atualizado_em: new Date().toISOString()
+    };
+    const editingId = editingContaId;
+    const label = editingId ? "Salvar alterações" : "Salvar";
+    setLoading(elements.contaSaveButton, true, "Salvando...", label);
+
+    try {
+      const query = editingId
+        ? supabaseClient.from("contas_fixas").update(payload).eq("id", editingId)
+        : supabaseClient.from("contas_fixas").insert(payload);
+      const { data, error } = await query.select(CONTAS_SELECT).single();
+      if (error) throw error;
+
+      contasFixas = editingId
+        ? contasFixas.map((conta) => (conta.id === editingId ? data : conta))
+        : [...contasFixas, data];
+      contasLoaded = true;
+      hideContaForm();
+      renderContas();
+      showToast(editingId ? "Conta atualizada." : `${nome} cadastrada.`);
+    } catch (error) {
+      console.error("Erro ao salvar conta fixa:", error);
+      setMessage(
+        elements.contaFormMessage,
+        isContasSetupError(error)
+          ? CONTAS_SETUP_MESSAGE
+          : `Não foi possível salvar. ${error?.message || "Erro desconhecido."}`,
+        "error"
+      );
+    } finally {
+      setLoading(elements.contaSaveButton, false, "Salvando...", label);
+    }
+  }
+
+  async function deleteConta() {
+    const conta = contasFixas.find((item) => item.id === editingContaId);
+    if (!conta) return;
+    if (!navigator.onLine) {
+      setMessage(elements.contaFormMessage, "Sem internet: não é possível excluir agora.", "error");
+      return;
+    }
+
+    const confirmed = await askConfirmation(
+      `Excluir a conta fixa "${conta.nome}"? Ela some da lista, mas os lançamentos já feitos continuam em Lançamentos.`
+    );
+    if (!confirmed) return;
+
+    try {
+      const { error } = await supabaseClient.from("contas_fixas").delete().eq("id", conta.id);
+      if (error) throw error;
+
+      contasFixas = contasFixas.filter((item) => item.id !== conta.id);
+      contasBaixas = contasBaixas.filter((baixa) => baixa.conta_fixa_id !== conta.id);
+      hideContaForm();
+      renderContas();
+      showToast("Conta fixa excluída.");
+    } catch (error) {
+      console.error("Erro ao excluir conta fixa:", error);
+      setMessage(elements.contaFormMessage, `Não foi possível excluir. ${error?.message || ""}`, "error");
+    }
+  }
+
   async function compressImage(file, maxDim = 1400, quality = 0.72) {
     let bitmap;
     try {
@@ -2073,6 +2712,7 @@
       updateFaturaField();
       updateNotasBadge();
       void renderNotas();
+      if (activeScreen === "contas") renderContas();
       historyNeedsRefresh = false;
     } catch (error) {
       elements.recentList.innerHTML = `<p class="empty-state">Não foi possível carregar: ${escapeHtml(
@@ -2377,6 +3017,8 @@
       if (error) throw error;
 
       allExpenses = allExpenses.filter((expense) => expense.id !== item.id);
+      // Se era a baixa de uma conta fixa, a conta volta para "a pagar".
+      contasBaixas = contasBaixas.filter((baixa) => baixa.id !== item.id);
       populateHistoryFilters();
       applyHistoryFilters();
       populateDashboardFilters();
@@ -2452,6 +3094,13 @@
       showCardConfigEdit(false);
       showPaymentForm(false);
       photoNotes = [];
+      contasFixas = [];
+      contasBaixas = [];
+      contasMes = "";
+      contasLoaded = false;
+      contasLoadError = "";
+      hideContaForm();
+      closeContaPay();
       completingNota = null;
       elements.notaBanner.classList.add("hidden");
       elements.captureRow.classList.remove("hidden");
@@ -2913,6 +3562,28 @@
     elements.backDashboardButton.addEventListener("click", () => showAppScreen("entry"));
     elements.backReportButton.addEventListener("click", () => showAppScreen("entry"));
     elements.backCardButton.addEventListener("click", () => showAppScreen("entry"));
+    elements.backContasButton.addEventListener("click", () => showAppScreen("entry"));
+    elements.contasPrevButton.addEventListener("click", () => {
+      contasMes = addMonthsISO(contasMes || competenciaMonthISO(new Date()), -1);
+      renderContas();
+    });
+    elements.contasNextButton.addEventListener("click", () => {
+      contasMes = addMonthsISO(contasMes || competenciaMonthISO(new Date()), 1);
+      renderContas();
+    });
+    elements.contasPixList.addEventListener("click", handleContasListClick);
+    elements.contasCreditoList.addEventListener("click", handleContasListClick);
+    elements.contasAddButton.addEventListener("click", () => showContaForm());
+    elements.contaForm.addEventListener("submit", (event) => void saveConta(event));
+    elements.contaCancelButton.addEventListener("click", hideContaForm);
+    elements.contaDeleteButton.addEventListener("click", () => void deleteConta());
+    elements.contaValor.addEventListener("blur", formatMoneyInput);
+    elements.contaPayForm.addEventListener("submit", (event) => void handleContaPaySubmit(event));
+    elements.contaPayCancel.addEventListener("click", closeContaPay);
+    elements.contaPayValue.addEventListener("blur", formatMoneyInput);
+    elements.contaPayOverlay.addEventListener("click", (event) => {
+      if (event.target === elements.contaPayOverlay) closeContaPay();
+    });
     elements.cardPrevButton.addEventListener("click", () => {
       cardCompetencia = addMonthsISO(cardCompetencia || competenciaMonthISO(new Date()), -1);
       renderCard();
@@ -2986,7 +3657,10 @@
       closeAppMenu();
     });
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") closeAppMenu({ restoreFocus: true });
+      if (event.key === "Escape") {
+        closeAppMenu({ restoreFocus: true });
+        closeContaPay();
+      }
     });
     window.addEventListener("resize", closeAppMenu);
     watchVirtualKeyboard();

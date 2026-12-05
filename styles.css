@@ -2560,3 +2560,271 @@ html[data-theme="dark"] .only-light { display: none; }
   input,
   select { min-height: 44px; }
 }
+
+/* Versão 2.14 — contas fixas: check do mês separado entre PIX e crédito */
+.contas-month,
+.contas-group,
+.contas-manage {
+  padding: 14px;
+  margin-bottom: 10px;
+}
+
+.contas-progress {
+  height: 6px;
+  margin: -4px 0 14px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  overflow: hidden;
+}
+
+.contas-progress span {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--success);
+  transition: width .3s ease;
+}
+
+#contas-open.pending { color: var(--primary); }
+
+.contas-message {
+  margin: 0 0 10px;
+  padding: 12px 14px;
+  border-color: var(--danger);
+  color: var(--danger);
+  font-size: .86rem;
+  line-height: 1.45;
+}
+
+.contas-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.contas-group-head h2 { margin: 0; }
+
+.contas-group-meta {
+  color: var(--muted);
+  font-size: .74rem;
+  font-weight: 700;
+  text-align: right;
+}
+
+.contas-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.contas-list .empty-state {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface);
+}
+
+.conta-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 62px;
+  padding: 8px 6px 8px 6px;
+  background: var(--surface);
+  transition: opacity .15s ease, background .15s ease;
+}
+
+.conta-item.is-busy { opacity: .55; }
+
+.conta-check {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.conta-check svg {
+  width: 30px;
+  height: 30px;
+  padding: 4px;
+  border: 2px solid var(--line);
+  border-radius: 999px;
+  fill: none;
+  stroke: transparent;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: background .15s ease, border-color .15s ease, stroke .15s ease;
+}
+
+.conta-check:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus-ring); }
+.conta-check:active svg { transform: scale(.92); }
+
+.conta-item.is-paid .conta-check svg {
+  border-color: var(--success);
+  background: var(--success);
+  stroke: var(--surface);
+}
+
+.conta-main {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.conta-main strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: .92rem;
+}
+
+.conta-item.is-paid .conta-main strong { color: var(--muted); }
+
+.conta-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: .74rem;
+}
+
+.conta-status.paid { color: var(--success); font-weight: 650; }
+.conta-status.late { color: var(--danger); font-weight: 750; }
+.conta-status.today { color: #d97706; font-weight: 750; }
+
+.conta-value {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  min-height: 44px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-soft);
+  color: var(--text);
+  line-height: 1.15;
+}
+
+.conta-value strong { font-size: .88rem; font-weight: 800; }
+.conta-value small { color: var(--primary); font-size: .66rem; font-weight: 750; }
+
+.conta-value.is-paid {
+  border-color: transparent;
+  background: transparent;
+  color: var(--success);
+  font-size: .88rem;
+  font-weight: 800;
+}
+
+.conta-edit {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.conta-edit svg,
+.conta-value svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#contas-add-button { width: 100%; }
+
+.conta-form { display: grid; gap: 10px; }
+.conta-form h2 { margin: 0; }
+
+.conta-form-hint {
+  color: var(--muted);
+  font-size: .74rem;
+  line-height: 1.35;
+}
+
+.conta-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.conta-form-spacer { flex: 1 1 auto; }
+.danger-text { color: var(--danger); }
+
+.conta-pay-box { display: grid; gap: 12px; }
+.conta-pay-box p { margin: 0; }
+.conta-pay-box .eyebrow { margin: 0; }
+.conta-pay-box h2 { margin: 0; font-size: 1.2rem; letter-spacing: -0.02em; }
+.conta-pay-box .form-message:empty { display: none; }
+
+.conta-pay-info {
+  color: var(--muted);
+  font-size: .84rem;
+  line-height: 1.4;
+}
+
+@media (max-width: 600px) {
+  .contas-month,
+  .contas-group,
+  .contas-manage { padding: 12px; }
+}
+
+@media (min-width: 900px) {
+  .contas-month,
+  .contas-group,
+  .contas-manage { padding: 20px; }
+
+  .conta-item { padding: 8px 10px; }
+  .conta-item:hover { background: var(--surface-soft); }
+  .conta-check:hover svg { border-color: var(--success); }
+  .conta-item.is-paid .conta-check:hover svg { opacity: .85; }
+  .conta-value:not(.is-paid):hover { border-color: var(--primary); }
+  .conta-edit:hover { color: var(--primary); }
+  #contas-add-button { width: auto; min-width: 220px; }
+}
+
+/* Desktop largo: resumo em cima; PIX e crédito lado a lado */
+@media (min-width: 1200px) {
+  #contas-screen {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 14px;
+    align-content: start;
+  }
+
+  #contas-screen > .app-header,
+  #contas-screen > .contas-month,
+  #contas-screen > .contas-message,
+  #contas-screen > .contas-manage { grid-column: 1 / -1; }
+
+  #contas-screen > .contas-group { align-self: start; }
+}

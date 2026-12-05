@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#f4f7fb" />
   <meta name="description" content="Registro rápido dos gastos da casa." />
-  <link rel="icon" href="icons/icon-192.png?v=2.13.1" />
-  <link rel="apple-touch-icon" href="icons/icon-192.png?v=2.13.1" />
+  <link rel="icon" href="icons/icon-192.png?v=2.14.0" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png?v=2.14.0" />
   <link rel="manifest" href="manifest.json" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -40,10 +40,10 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="styles.css?v=2.13.1" />
+  <link rel="stylesheet" href="styles.css?v=2.14.0" />
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script>
-  <script defer src="config.js?v=2.13.1"></script>
-  <script defer src="app.js?v=2.13.1"></script>
+  <script defer src="config.js?v=2.14.0"></script>
+  <script defer src="app.js?v=2.14.0"></script>
   <title>Gastos da Casa</title>
 </head>
 <body>
@@ -146,6 +146,10 @@
           <button type="button" class="sidebar-item" data-nav="card">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"></rect><path d="M2 10h20M6 15h4"></path></svg>
             <span>Cartão</span>
+          </button>
+          <button type="button" class="sidebar-item" data-nav="contas">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"></rect><path d="M8 2v4M16 2v4M3 10h18"></path><path d="m9 15 2 2 4-4"></path></svg>
+            <span>Contas fixas</span>
           </button>
           <button type="button" class="sidebar-item" data-nav="notas">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
@@ -748,6 +752,131 @@
         </section>
       </section>
 
+      <section id="contas-screen" class="app-screen history-screen hidden" aria-labelledby="contas-title">
+        <header class="app-header history-header">
+          <div class="history-toolbar">
+            <button id="back-contas-button" class="back-button" type="button" aria-label="Voltar para novo gasto">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m15 18-6-6 6-6"></path>
+              </svg>
+              <span>Novo gasto</span>
+            </button>
+
+            <button class="menu-button" type="button" data-menu-toggle aria-label="Abrir menu" aria-haspopup="true">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"></path></svg>
+            </button>
+          </div>
+
+          <div class="history-title-row">
+            <div>
+              <p class="eyebrow">CUSTO FIXO</p>
+              <h1 id="contas-title">Contas fixas</h1>
+              <p class="history-subtitle">As contas de todo mês. Dar o check já cria o lançamento com a forma de pagamento da conta.</p>
+            </div>
+          </div>
+        </header>
+
+        <section class="card contas-month" aria-label="Resumo do mês">
+          <div class="card-invoice-nav">
+            <button id="contas-prev-button" type="button" class="card-nav-button" aria-label="Mês anterior">‹</button>
+            <div class="card-invoice-period">
+              <strong id="contas-period">—</strong>
+              <small id="contas-progress-label">—</small>
+            </div>
+            <button id="contas-next-button" type="button" class="card-nav-button" aria-label="Próximo mês">›</button>
+          </div>
+
+          <div class="contas-progress" aria-hidden="true"><span id="contas-progress-bar"></span></div>
+
+          <div class="dashboard-summary">
+            <div class="dashboard-summary-item">
+              <span>Previsto no mês</span>
+              <strong id="contas-total">R$ 0,00</strong>
+            </div>
+            <div class="dashboard-summary-item">
+              <span>Pago</span>
+              <strong id="contas-paid">R$ 0,00</strong>
+            </div>
+            <div class="dashboard-summary-item dashboard-summary-wide">
+              <span>Falta pagar</span>
+              <strong id="contas-open">R$ 0,00</strong>
+            </div>
+          </div>
+        </section>
+
+        <p id="contas-message" class="contas-message card hidden"></p>
+
+        <section class="card contas-group" aria-labelledby="contas-pix-title">
+          <div class="contas-group-head">
+            <h2 id="contas-pix-title" class="dashboard-goals-title">No PIX</h2>
+            <span id="contas-pix-meta" class="contas-group-meta"></span>
+          </div>
+          <div id="contas-pix-list" class="contas-list"></div>
+        </section>
+
+        <section class="card contas-group" aria-labelledby="contas-credito-title">
+          <div class="contas-group-head">
+            <h2 id="contas-credito-title" class="dashboard-goals-title">No crédito (Nubank)</h2>
+            <span id="contas-credito-meta" class="contas-group-meta"></span>
+          </div>
+          <div id="contas-credito-list" class="contas-list"></div>
+        </section>
+
+        <section class="card contas-manage" aria-label="Cadastrar conta fixa">
+          <button id="contas-add-button" type="button" class="primary-button">+ Nova conta fixa</button>
+
+          <form id="conta-form" class="conta-form hidden" novalidate>
+            <h2 id="conta-form-title" class="dashboard-goals-title">Nova conta fixa</h2>
+            <div class="card-config-grid">
+              <label class="field field-full">
+                <span>Nome da conta</span>
+                <input id="conta-nome" type="text" maxlength="80" autocomplete="off" placeholder="Ex.: Conta de luz, Netflix, seguro do carro" />
+              </label>
+              <label class="field">
+                <span>Valor fixo</span>
+                <div class="money-input">
+                  <span aria-hidden="true">R$</span>
+                  <input id="conta-valor" type="text" inputmode="decimal" placeholder="0,00" />
+                </div>
+              </label>
+              <label class="field">
+                <span>Cai no</span>
+                <select id="conta-forma">
+                  <option value="PIX">PIX</option>
+                  <option value="NUBANK">Crédito (Nubank)</option>
+                  <option value="BYBIT">BYBIT</option>
+                  <option value="ALELO">ALELO</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Vence dia</span>
+                <input id="conta-dia" type="number" min="1" max="31" inputmode="numeric" placeholder="Opcional" />
+              </label>
+              <label class="field">
+                <span>Categoria</span>
+                <select id="conta-orcamento">
+                  <option value="Custo Fixo">Custo Fixo</option>
+                  <option value="Dizimo">Dizimo</option>
+                  <option value="Conforto">Conforto</option>
+                  <option value="Prazer">Prazer</option>
+                  <option value="Metas">Metas</option>
+                  <option value="Conhecimento">Conhecimento</option>
+                  <option value="Liberdade Financeira">Liberdade Financeira</option>
+                </select>
+              </label>
+            </div>
+            <small class="conta-form-hint">O valor fixo é a referência. Quando a conta variar, mude o valor na hora de dar baixa.</small>
+            <p id="conta-form-message" class="form-message" role="status"></p>
+            <div class="conta-form-actions">
+              <button id="conta-delete-button" type="button" class="text-button danger-text hidden">Excluir conta</button>
+              <span class="conta-form-spacer"></span>
+              <button id="conta-cancel-button" type="button" class="text-button">Cancelar</button>
+              <button id="conta-save-button" type="submit" class="primary-button">Salvar</button>
+            </div>
+          </form>
+        </section>
+      </section>
+
       <section id="notas-screen" class="app-screen history-screen hidden" aria-labelledby="notas-title">
         <header class="app-header history-header">
           <div class="history-toolbar">
@@ -819,6 +948,30 @@
     </div>
   </div>
 
+  <div id="conta-pay-overlay" class="confirm-overlay hidden">
+    <form id="conta-pay-form" class="confirm-box card conta-pay-box" role="dialog" aria-modal="true" aria-labelledby="conta-pay-title" novalidate>
+      <p id="conta-pay-month" class="eyebrow"></p>
+      <h2 id="conta-pay-title">Pagar conta</h2>
+      <p id="conta-pay-info" class="conta-pay-info"></p>
+      <label class="field">
+        <span>Valor pago neste mês</span>
+        <div class="money-input">
+          <span aria-hidden="true">R$</span>
+          <input id="conta-pay-value" type="text" inputmode="decimal" placeholder="0,00" />
+        </div>
+      </label>
+      <label class="inline-check conta-pay-update">
+        <input id="conta-pay-update" type="checkbox" />
+        <span>Usar como novo valor fixo</span>
+      </label>
+      <p id="conta-pay-message" class="form-message" role="status"></p>
+      <div class="confirm-actions">
+        <button id="conta-pay-cancel" type="button" class="text-button">Cancelar</button>
+        <button id="conta-pay-save" type="submit" class="primary-button">Marcar como paga</button>
+      </div>
+    </form>
+  </div>
+
   <div id="photo-overlay" class="photo-overlay hidden">
     <button id="photo-overlay-close" type="button" class="photo-overlay-close" aria-label="Fechar">✕</button>
     <img id="photo-overlay-img" alt="Foto da nota" />
@@ -831,6 +984,7 @@
     <button type="button" class="app-menu-item" data-nav="dashboard">Painel</button>
     <button type="button" class="app-menu-item" data-nav="report">Relatório</button>
     <button type="button" class="app-menu-item" data-nav="card">Cartão</button>
+    <button type="button" class="app-menu-item" data-nav="contas">Contas fixas</button>
     <button type="button" class="app-menu-item" data-nav="notas">
       <span>Notas pra completar</span>
       <span class="app-menu-badge" id="menu-notas-count" hidden>0</span>
