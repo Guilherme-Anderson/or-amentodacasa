@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#f4f7fb" />
   <meta name="description" content="Registro rápido dos gastos da casa." />
-  <link rel="icon" href="icons/icon-192.png?v=2.15.1" />
-  <link rel="apple-touch-icon" href="icons/icon-192.png?v=2.15.1" />
+  <link rel="icon" href="icons/icon-192.png?v=2.16.0" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png?v=2.16.0" />
   <link rel="manifest" href="manifest.json" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -40,10 +40,10 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="styles.css?v=2.15.1" />
+  <link rel="stylesheet" href="styles.css?v=2.16.0" />
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script>
-  <script defer src="config.js?v=2.15.1"></script>
-  <script defer src="app.js?v=2.15.1"></script>
+  <script defer src="config.js?v=2.16.0"></script>
+  <script defer src="app.js?v=2.16.0"></script>
   <title>Gastos da Casa</title>
 </head>
 <body>
@@ -487,6 +487,7 @@
             <div class="dashboard-summary-item">
               <span>Gasto no mês</span>
               <strong id="dashboard-total">R$ 0,00</strong>
+              <small id="dashboard-committed" class="dashboard-summary-note hidden"></small>
             </div>
             <div class="dashboard-summary-item">
               <span>Lançamentos</span>
@@ -495,6 +496,7 @@
             <div class="dashboard-summary-item dashboard-summary-wide">
               <span>Disponível pra gastar</span>
               <strong id="dashboard-available">R$ 0,00</strong>
+              <small id="dashboard-available-note" class="dashboard-summary-note hidden"></small>
             </div>
           </div>
 

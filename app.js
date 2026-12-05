@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const APP_VERSION = "2.15.1";
+  const APP_VERSION = "2.16.0";
   const OFFLINE_QUEUE_KEY = "gastos-da-casa-offline-v2";
   const THEME_STORAGE_KEY = "gastos-da-casa-theme";
   const LAST_FORMA_KEY = "gastos-da-casa-last-forma";
@@ -122,6 +122,8 @@
     dashboardMonthFilter: document.querySelector("#dashboard-month-filter"),
     dashboardYearFilter: document.querySelector("#dashboard-year-filter"),
     dashboardAvailable: document.querySelector("#dashboard-available"),
+    dashboardCommitted: document.querySelector("#dashboard-committed"),
+    dashboardAvailableNote: document.querySelector("#dashboard-available-note"),
     dashboardIncomeDisplay: document.querySelector("#dashboard-income-display"),
     dashboardIncomeValue: document.querySelector("#dashboard-income-value"),
     dashboardIncomeEdit: document.querySelector("#dashboard-income-edit"),
@@ -1006,9 +1008,27 @@
     elements.dashboardTotal.textContent = moneyFormatter.format(total);
     elements.dashboardCount.textContent = String(items.length);
 
-    const available = monthlyIncome - total;
+    // Contas fixas do mês que ainda não foram lançadas: já estão comprometidas.
+    const comprometidas = contasComprometidas(firstDayISO(year, month - 1));
+    const committedByCategory = new Map();
+    for (const conta of comprometidas) {
+      const category = ALLOWED_BUDGET_CATEGORIES.has(conta.orcamento) ? conta.orcamento : "Custo Fixo";
+      committedByCategory.set(category, (committedByCategory.get(category) || 0) + Number(conta.valor));
+    }
+    const committedTotal = comprometidas.reduce((sum, conta) => sum + Number(conta.valor), 0);
+
+    elements.dashboardCommitted.textContent = committedTotal > 0.004
+      ? `+ ${moneyFormatter.format(committedTotal)} de contas fixas a pagar`
+      : "";
+    elements.dashboardCommitted.classList.toggle("hidden", committedTotal <= 0.004);
+
+    const available = monthlyIncome - total - committedTotal;
     elements.dashboardAvailable.textContent = moneyFormatter.format(available);
     elements.dashboardAvailable.classList.toggle("negative", available < 0);
+    elements.dashboardAvailableNote.textContent = committedTotal > 0.004
+      ? `Já descontadas ${comprometidas.length} ${comprometidas.length === 1 ? "conta fixa" : "contas fixas"} a pagar`
+      : "";
+    elements.dashboardAvailableNote.classList.toggle("hidden", committedTotal <= 0.004);
 
     let cursor = 0;
     const gradientStops = [];
@@ -1035,10 +1055,12 @@
         </li>`);
 
       const ceiling = monthlyIncome * (targetPercent / 100);
-      const remaining = ceiling - value;
+      const committed = committedByCategory.get(category) || 0;
+      const remaining = ceiling - value - committed;
       const isOver = remaining < -0.005;
-      const percentUsed = ceiling > 0 ? (value / ceiling) * 100 : (value > 0 ? 100 : 0);
-      const fillWidth = Math.min(100, percentUsed);
+      const percentOf = (amount) => (ceiling > 0 ? (amount / ceiling) * 100 : (amount > 0 ? 100 : 0));
+      const fillWidth = Math.min(100, percentOf(value));
+      const committedWidth = Math.min(100 - fillWidth, percentOf(committed));
       const badgeLabel = isOver
         ? `Estourou ${moneyFormatter.format(Math.abs(remaining))}`
         : `Sobra ${moneyFormatter.format(remaining)}`;
@@ -1050,11 +1072,16 @@
             <span class="goal-badge ${isOver ? "over" : "under"}">${badgeLabel}</span>
           </div>
           <div class="goal-track">
-            <span class="goal-fill ${isOver ? "over" : ""}" style="width:${fillWidth}%"></span>
+            <span class="goal-fill ${isOver ? "over" : ""}${committedWidth > 0 ? " has-committed" : ""}" style="width:${fillWidth}%"></span>
+            ${committedWidth > 0
+              ? `<span class="goal-fill committed ${isOver ? "over" : ""}" style="left:${fillWidth}%;width:${committedWidth}%"></span>`
+              : ""}
           </div>
           <div class="goal-row-value">
             <span>Limite ${moneyFormatter.format(ceiling)}</span>
-            <span>Gasto ${moneyFormatter.format(value)}</span>
+            <span>Gasto ${moneyFormatter.format(value)}${committed > 0.004
+              ? ` <span class="goal-committed">+ ${moneyFormatter.format(committed)} a pagar</span>`
+              : ""}</span>
           </div>
         </div>`);
     }
@@ -1397,13 +1424,31 @@
       '<p class="empty-state">Nenhuma compra no crédito nesta fatura.</p>';
   }
 
+  // Mês (na tela de contas) cujo ciclo do cartão fecha na fatura dada; com
+  // vencimento depois do fechamento, é o mês anterior ao da fatura.
+  function cicloMesDaFatura(competencia) {
+    return [-1, -2, 0]
+      .map((offset) => addMonthsISO(competencia, offset))
+      .find((candidato) => sameCompetencia(cartaoCiclo(candidato).competencia, competencia)) || null;
+  }
+
+  // Contas fixas ainda sem lançamento que vão cair na competência dada, do jeito
+  // que o lançamento vai contar quando for feito: PIX e outras no próprio mês,
+  // crédito na fatura do ciclo.
+  function contasComprometidas(competencia) {
+    if (!contasLoaded || contasLoadError) return [];
+    const pendentes = (mes, filtro) => (mes ? contasDoMes(mes) : [])
+      .filter((conta) => filtro(conta) && !contaBaixa(conta.id, mes) && Number(conta.valor) > 0);
+    return [
+      ...pendentes(competencia, (conta) => conta.forma !== "NUBANK"),
+      ...pendentes(cicloMesDaFatura(competencia), (conta) => conta.forma === "NUBANK")
+    ];
+  }
+
   // Contas fixas no crédito que ainda vão cair nesta fatura (sem lançamento ainda).
   function contasPrevistasCartaoHtml(competencia) {
     if (!contasLoaded || contasLoadError) return "";
-    // Mês das contas cujo ciclo fecha nesta fatura (com vencimento depois do fechamento, o mês anterior).
-    const mes = [-1, -2, 0]
-      .map((offset) => addMonthsISO(competencia, offset))
-      .find((candidato) => sameCompetencia(cartaoCiclo(candidato).competencia, competencia));
+    const mes = cicloMesDaFatura(competencia);
     if (!mes) return "";
 
     const previstas = contasDoMes(mes)
@@ -1948,6 +1993,7 @@
         contasLoadPromise = null;
         renderContas();
         if (activeScreen === "card") renderCard();
+        if (activeScreen === "dashboard") renderDashboard();
       }
       void lancarContasAutomaticas();
     })();
