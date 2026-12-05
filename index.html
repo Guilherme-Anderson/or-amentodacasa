@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#f4f7fb" />
   <meta name="description" content="Registro rápido dos gastos da casa." />
-  <link rel="icon" href="icons/icon-192.png?v=2.16.0" />
-  <link rel="apple-touch-icon" href="icons/icon-192.png?v=2.16.0" />
+  <link rel="icon" href="icons/icon-192.png?v=2.17.0" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png?v=2.17.0" />
   <link rel="manifest" href="manifest.json" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -40,10 +40,10 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="styles.css?v=2.16.0" />
+  <link rel="stylesheet" href="styles.css?v=2.17.0" />
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script>
-  <script defer src="config.js?v=2.16.0"></script>
-  <script defer src="app.js?v=2.16.0"></script>
+  <script defer src="config.js?v=2.17.0"></script>
+  <script defer src="app.js?v=2.17.0"></script>
   <title>Gastos da Casa</title>
 </head>
 <body>
@@ -150,6 +150,10 @@
           <button type="button" class="sidebar-item" data-nav="contas">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"></rect><path d="M8 2v4M16 2v4M3 10h18"></path><path d="m9 15 2 2 4-4"></path></svg>
             <span>Contas fixas</span>
+          </button>
+          <button type="button" class="sidebar-item" data-nav="divisoes">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.2 15.9A10 10 0 1 1 8 2.8"></path><path d="M22 12A10 10 0 0 0 12 2v10z"></path></svg>
+            <span>Divisões</span>
           </button>
           <button type="button" class="sidebar-item" data-nav="notas">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
@@ -888,6 +892,54 @@
         </section>
       </section>
 
+      <section id="divisoes-screen" class="app-screen history-screen hidden" aria-labelledby="divisoes-title">
+        <header class="app-header history-header">
+          <div class="history-toolbar">
+            <button id="back-divisoes-button" class="back-button" type="button" aria-label="Voltar para novo gasto">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m15 18-6-6 6-6"></path>
+              </svg>
+              <span>Novo gasto</span>
+            </button>
+
+            <button class="menu-button" type="button" data-menu-toggle aria-label="Abrir menu" aria-haspopup="true">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"></path></svg>
+            </button>
+          </div>
+
+          <div class="history-title-row">
+            <div>
+              <p class="eyebrow">ORÇAMENTO</p>
+              <h1 id="divisoes-title">Divisões</h1>
+              <p class="history-subtitle">Quanto da renda vai para cada categoria. O Painel usa essas porcentagens para calcular o limite e o quanto ainda sobra.</p>
+            </div>
+          </div>
+        </header>
+
+        <form id="divisoes-form" class="card divisoes-card" novalidate>
+          <div class="divisoes-head">
+            <div>
+              <span class="divisoes-label">Renda mensal</span>
+              <strong id="divisoes-renda">R$ 0,00</strong>
+            </div>
+            <button id="divisoes-renda-button" type="button" class="text-button">Editar no Painel</button>
+          </div>
+
+          <div id="divisoes-bar" class="divisoes-bar" aria-hidden="true"></div>
+          <p id="divisoes-total" class="divisoes-total" role="status"></p>
+
+          <div id="divisoes-list" class="divisoes-list"></div>
+
+          <p id="divisoes-message" class="form-message" role="status"></p>
+          <div class="divisoes-actions">
+            <button id="divisoes-reset-button" type="button" class="text-button">Voltar ao padrão</button>
+            <span class="conta-form-spacer"></span>
+            <button id="divisoes-cancel-button" type="button" class="text-button">Desfazer</button>
+            <button id="divisoes-save-button" type="submit" class="primary-button">Salvar divisões</button>
+          </div>
+        </form>
+      </section>
+
       <section id="notas-screen" class="app-screen history-screen hidden" aria-labelledby="notas-title">
         <header class="app-header history-header">
           <div class="history-toolbar">
@@ -996,6 +1048,7 @@
     <button type="button" class="app-menu-item" data-nav="report">Relatório</button>
     <button type="button" class="app-menu-item" data-nav="card">Cartão</button>
     <button type="button" class="app-menu-item" data-nav="contas">Contas fixas</button>
+    <button type="button" class="app-menu-item" data-nav="divisoes">Divisões</button>
     <button type="button" class="app-menu-item" data-nav="notas">
       <span>Notas pra completar</span>
       <span class="app-menu-badge" id="menu-notas-count" hidden>0</span>

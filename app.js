@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const APP_VERSION = "2.16.0";
+  const APP_VERSION = "2.17.0";
   const OFFLINE_QUEUE_KEY = "gastos-da-casa-offline-v2";
   const THEME_STORAGE_KEY = "gastos-da-casa-theme";
   const LAST_FORMA_KEY = "gastos-da-casa-last-forma";
@@ -27,7 +27,8 @@
     "Conhecimento",
     "Liberdade Financeira"
   ]);
-  const CATEGORY_TARGETS = [
+  // Divisão padrão da renda; cada casal ajusta a sua na aba Divisões (v2.17).
+  const DEFAULT_CATEGORY_TARGETS = [
     ["Dizimo", 10],
     ["Custo Fixo", 40],
     ["Conforto", 10],
@@ -48,6 +49,26 @@
   const CATEGORY_SHORT_LABELS = {
     "Liberdade Financeira": "Liberdade Fin."
   };
+
+  // Porcentagens em uso (as salvas no banco ou as padrão), sempre na mesma ordem.
+  let categoryTargets = new Map(DEFAULT_CATEGORY_TARGETS);
+
+  function getCategoryTargets() {
+    return DEFAULT_CATEGORY_TARGETS.map(([name, fallback]) => [name, categoryTargets.get(name) ?? fallback]);
+  }
+
+  // Aceita só um objeto com as 7 categorias, números de 0 a 100 somando 100.
+  function parseCategoryTargets(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const map = new Map();
+    for (const [name] of DEFAULT_CATEGORY_TARGETS) {
+      const pct = Number(value[name]);
+      if (!Number.isFinite(pct) || pct < 0 || pct > 100) return null;
+      map.set(name, pct);
+    }
+    const total = [...map.values()].reduce((sum, pct) => sum + pct, 0);
+    return Math.abs(total - 100) < 0.01 ? map : null;
+  }
 
   function shortCategoryLabel(category) {
     return CATEGORY_SHORT_LABELS[category] || category;
@@ -191,6 +212,18 @@
     photoOverlayClose: document.querySelector("#photo-overlay-close"),
     contasScreen: document.querySelector("#contas-screen"),
     backContasButton: document.querySelector("#back-contas-button"),
+    divisoesScreen: document.querySelector("#divisoes-screen"),
+    backDivisoesButton: document.querySelector("#back-divisoes-button"),
+    divisoesForm: document.querySelector("#divisoes-form"),
+    divisoesRenda: document.querySelector("#divisoes-renda"),
+    divisoesRendaButton: document.querySelector("#divisoes-renda-button"),
+    divisoesBar: document.querySelector("#divisoes-bar"),
+    divisoesTotal: document.querySelector("#divisoes-total"),
+    divisoesList: document.querySelector("#divisoes-list"),
+    divisoesMessage: document.querySelector("#divisoes-message"),
+    divisoesResetButton: document.querySelector("#divisoes-reset-button"),
+    divisoesCancelButton: document.querySelector("#divisoes-cancel-button"),
+    divisoesSaveButton: document.querySelector("#divisoes-save-button"),
     contasPrevButton: document.querySelector("#contas-prev-button"),
     contasNextButton: document.querySelector("#contas-next-button"),
     contasPeriod: document.querySelector("#contas-period"),
@@ -245,6 +278,9 @@
   let filtersDefaulted = false;
   let dashboardFiltersDefaulted = false;
   let monthlyIncome = 0;
+  // Rascunho da aba Divisões (só vira oficial ao salvar) e se o banco já tem a coluna (SQL v2.17).
+  let divisoesDraft = null;
+  let divisoesDisponivel = true;
   let selectedCategoryFilter = "";
   let reportFiltersDefaulted = false;
   let cardConfig = null;
@@ -585,7 +621,9 @@
 
   function showAppScreen(screenName) {
     const dataScreens = ["history", "dashboard", "report", "card", "notas"];
-    const target = dataScreens.includes(screenName) || screenName === "contas" ? screenName : "entry";
+    const target = dataScreens.includes(screenName) || ["contas", "divisoes"].includes(screenName)
+      ? screenName
+      : "entry";
     // Entrar no Cartão (vindo de outra tela) volta para a fatura atual.
     if (target === "card" && activeScreen !== "card") {
       if (cardManterEscolha) cardManterEscolha = false;
@@ -600,7 +638,17 @@
     elements.cardScreen.classList.toggle("hidden", target !== "card");
     elements.notasScreen.classList.toggle("hidden", target !== "notas");
     elements.contasScreen.classList.toggle("hidden", target !== "contas");
+    elements.divisoesScreen.classList.toggle("hidden", target !== "divisoes");
     syncActiveNav();
+
+    // Divisões: sempre começa do que está salvo.
+    if (target === "divisoes") {
+      divisoesDraft = new Map(getCategoryTargets());
+      setMessage(elements.divisoesMessage);
+      renderDivisoes();
+      window.scrollTo({ top: 0, behavior: "auto" });
+      return;
+    }
 
     // Contas fixas: mostra o que já está em memória e confere no banco a cada abertura
     // (um lançamento excluído em Lançamentos volta a conta para "a pagar").
@@ -648,7 +696,7 @@
     // Relatório, Cartão, Contas fixas e Notas ficam no "Mais" da barra inferior do celular.
     elements.bottomNavMore?.classList.toggle(
       "is-active",
-      ["report", "card", "contas", "notas"].includes(activeScreen)
+      ["report", "card", "contas", "divisoes", "notas"].includes(activeScreen)
     );
   }
 
@@ -1035,7 +1083,7 @@
     const legendRows = [];
     const goalRows = [];
 
-    for (const [category, targetPercent] of CATEGORY_TARGETS) {
+    for (const [category, targetPercent] of getCategoryTargets()) {
       const value = totalsByCategory.get(category) || 0;
       const realPercent = total > 0 ? (value / total) * 100 : 0;
       const color = CATEGORY_COLORS[category] || "var(--muted)";
@@ -1204,7 +1252,7 @@
       groups.get(category).push(item);
     }
 
-    const knownOrder = CATEGORY_TARGETS.map(([name]) => name);
+    const knownOrder = DEFAULT_CATEGORY_TARGETS.map(([name]) => name);
     const orderedCategories = [
       ...knownOrder.filter((name) => groups.has(name)),
       ...[...groups.keys()].filter((name) => !knownOrder.includes(name))
@@ -3168,20 +3216,175 @@
     if (!supabaseClient || !currentSession) return;
 
     try {
-      const { data, error } = await supabaseClient
+      const fetchConfig = () => supabaseClient
         .from("configuracoes_orcamento")
-        .select("renda_mensal")
+        .select(divisoesDisponivel ? "renda_mensal,percentuais" : "renda_mensal")
         .eq("id", true)
         .maybeSingle();
+      let { data, error } = await fetchConfig();
+      // Banco sem o SQL da v2.17: usa a divisão padrão.
+      if (error && divisoesDisponivel && String(error.message || "").toLowerCase().includes("percentuais")) {
+        divisoesDisponivel = false;
+        ({ data, error } = await fetchConfig());
+      }
 
       if (error) throw error;
 
       monthlyIncome = Number(data?.renda_mensal || 0);
+      categoryTargets = parseCategoryTargets(data?.percentuais) || new Map(DEFAULT_CATEGORY_TARGETS);
+      if (activeScreen === "divisoes") {
+        divisoesDraft = new Map(getCategoryTargets());
+        renderDivisoes();
+      }
     } catch (error) {
       console.warn("Não foi possível carregar a renda mensal:", error);
     } finally {
       elements.dashboardIncomeValue.textContent = moneyFormatter.format(monthlyIncome);
       renderDashboard();
+    }
+  }
+
+  const DIVISOES_SETUP_MESSAGE =
+    "Para salvar as divisões, rode uma vez o arquivo atualizacao-banco-v2.17.sql no SQL Editor do Supabase.";
+
+  function divisoesTotal() {
+    return Math.round([...divisoesDraft.values()].reduce((sum, pct) => sum + pct, 0) * 100) / 100;
+  }
+
+  function formatPercent(value) {
+    return Number(value).toLocaleString("pt-BR", { maximumFractionDigits: 1 });
+  }
+
+  function renderDivisoes() {
+    if (!divisoesDraft) divisoesDraft = new Map(getCategoryTargets());
+    elements.divisoesRenda.textContent = moneyFormatter.format(monthlyIncome);
+    elements.divisoesList.innerHTML = DEFAULT_CATEGORY_TARGETS
+      .map(([name]) => {
+        const pct = divisoesDraft.get(name) ?? 0;
+        const color = CATEGORY_COLORS[name] || "var(--muted)";
+        const key = escapeHtml(name);
+        return `
+          <div class="divisao-row" data-divisao="${key}">
+            <div>
+              <span class="divisao-name"><span class="dashboard-dot" style="background:${color}"></span><span class="divisao-name-text" title="${key}">${escapeHtml(shortCategoryLabel(name))}</span></span>
+              <span class="divisao-value" data-divisao-valor></span>
+            </div>
+            <div class="divisao-input">
+              <button type="button" class="divisao-step" data-divisao-step="-1" aria-label="Diminuir ${key}">−</button>
+              <input type="text" inputmode="decimal" value="${formatPercent(pct)}" aria-label="Porcentagem de ${key}" data-divisao-input />
+              <span class="divisao-pct">%</span>
+              <button type="button" class="divisao-step" data-divisao-step="1" aria-label="Aumentar ${key}">+</button>
+            </div>
+            <input type="range" class="divisao-range" min="0" max="100" step="1" value="${pct}" aria-label="Ajustar ${key}" data-divisao-range />
+          </div>`;
+      })
+      .join("");
+    updateDivisoesSummary();
+  }
+
+  // Atualiza barra, total e valores em reais sem redesenhar os campos (não perde o foco).
+  function updateDivisoesSummary() {
+    const total = divisoesTotal();
+    elements.divisoesBar.innerHTML = DEFAULT_CATEGORY_TARGETS
+      .map(([name]) => {
+        const pct = divisoesDraft.get(name) || 0;
+        return pct > 0
+          ? `<span style="width:${Math.min(100, pct)}%;background:${CATEGORY_COLORS[name]}" title="${escapeHtml(name)} ${formatPercent(pct)}%"></span>`
+          : "";
+      })
+      .join("");
+
+    elements.divisoesList.querySelectorAll("[data-divisao]").forEach((row) => {
+      const pct = divisoesDraft.get(row.dataset.divisao) || 0;
+      row.querySelector("[data-divisao-valor]").textContent = monthlyIncome > 0
+        ? `${moneyFormatter.format(monthlyIncome * pct / 100)} por mês`
+        : "Defina a renda no Painel para ver em reais";
+    });
+
+    const diff = Math.round((100 - total) * 100) / 100;
+    const ok = Math.abs(diff) < 0.01;
+    elements.divisoesTotal.textContent = ok
+      ? "Total 100% ✓"
+      : diff > 0
+        ? `Total ${formatPercent(total)}% · faltam ${formatPercent(diff)}% para fechar 100%`
+        : `Total ${formatPercent(total)}% · passou ${formatPercent(-diff)}% de 100%`;
+    elements.divisoesTotal.classList.toggle("ok", ok);
+    elements.divisoesTotal.classList.toggle("error", !ok);
+
+    const saved = getCategoryTargets();
+    const changed = saved.some(([name, pct]) => Math.abs(pct - (divisoesDraft.get(name) || 0)) > 0.001);
+    elements.divisoesSaveButton.disabled = !ok || !changed;
+    elements.divisoesCancelButton.disabled = !changed;
+  }
+
+  function setDivisao(name, value, { syncInput = true } = {}) {
+    const pct = Math.min(100, Math.max(0, Math.round(value * 10) / 10));
+    divisoesDraft.set(name, pct);
+    const row = [...elements.divisoesList.querySelectorAll("[data-divisao]")]
+      .find((item) => item.dataset.divisao === name);
+    if (row) {
+      row.querySelector("[data-divisao-range]").value = String(pct);
+      if (syncInput) row.querySelector("[data-divisao-input]").value = formatPercent(pct);
+    }
+    setMessage(elements.divisoesMessage);
+    updateDivisoesSummary();
+  }
+
+  function handleDivisoesInput(event) {
+    const row = event.target.closest("[data-divisao]");
+    if (!row) return;
+    const name = row.dataset.divisao;
+    if (event.target.matches("[data-divisao-range]")) {
+      setDivisao(name, Number(event.target.value));
+    } else if (event.target.matches("[data-divisao-input]")) {
+      const typed = Number(String(event.target.value).replace(",", ".").replace(/[^\d.]/g, ""));
+      if (Number.isFinite(typed)) setDivisao(name, typed, { syncInput: false });
+    }
+  }
+
+  function handleDivisoesClick(event) {
+    const step = event.target.closest("[data-divisao-step]");
+    if (!step) return;
+    const name = step.closest("[data-divisao]").dataset.divisao;
+    setDivisao(name, (divisoesDraft.get(name) || 0) + Number(step.dataset.divisaoStep));
+  }
+
+  async function saveDivisoes(event) {
+    event.preventDefault();
+    if (Math.abs(divisoesTotal() - 100) >= 0.01) return;
+    if (!divisoesDisponivel) {
+      setMessage(elements.divisoesMessage, DIVISOES_SETUP_MESSAGE, "error");
+      return;
+    }
+    if (!navigator.onLine || !supabaseClient || !currentSession?.user) {
+      setMessage(elements.divisoesMessage, "Sem conexão: tente de novo quando a internet voltar.", "error");
+      return;
+    }
+
+    const percentuais = Object.fromEntries(DEFAULT_CATEGORY_TARGETS.map(([name]) => [name, divisoesDraft.get(name) || 0]));
+    setLoading(elements.divisoesSaveButton, true, "Salvando...", "Salvar divisões");
+    try {
+      const { error } = await supabaseClient
+        .from("configuracoes_orcamento")
+        .update({ percentuais, atualizado_em: new Date().toISOString() })
+        .eq("id", true);
+      if (error) throw error;
+
+      categoryTargets = new Map(Object.entries(percentuais));
+      renderDashboard();
+      showToast("Divisões salvas. O Painel já usa as novas porcentagens.");
+    } catch (error) {
+      console.error("Erro ao salvar as divisões:", error);
+      const missing = String(error?.message || "").toLowerCase().includes("percentuais");
+      if (missing) divisoesDisponivel = false;
+      setMessage(
+        elements.divisoesMessage,
+        missing ? DIVISOES_SETUP_MESSAGE : `Não foi possível salvar. ${error?.message || "Erro desconhecido."}`,
+        "error"
+      );
+    } finally {
+      setLoading(elements.divisoesSaveButton, false, "Salvando...", "Salvar divisões");
+      updateDivisoesSummary();
     }
   }
 
@@ -3460,6 +3663,9 @@
       reportFiltersDefaulted = false;
       selectedCategoryFilter = "";
       monthlyIncome = 0;
+      categoryTargets = new Map(DEFAULT_CATEGORY_TARGETS);
+      divisoesDraft = null;
+      divisoesDisponivel = true;
       elements.dashboardIncomeValue.textContent = moneyFormatter.format(0);
       showIncomeEdit(false);
       cardConfig = null;
@@ -3941,6 +4147,30 @@
     elements.backReportButton.addEventListener("click", () => showAppScreen("entry"));
     elements.backCardButton.addEventListener("click", () => showAppScreen("entry"));
     elements.backContasButton.addEventListener("click", () => showAppScreen("entry"));
+    elements.backDivisoesButton.addEventListener("click", () => showAppScreen("entry"));
+    elements.divisoesList.addEventListener("input", handleDivisoesInput);
+    elements.divisoesList.addEventListener("click", handleDivisoesClick);
+    elements.divisoesList.addEventListener("focusout", (event) => {
+      const row = event.target.closest("[data-divisao]");
+      if (row && event.target.matches("[data-divisao-input]")) {
+        event.target.value = formatPercent(divisoesDraft.get(row.dataset.divisao) || 0);
+      }
+    });
+    elements.divisoesForm.addEventListener("submit", (event) => void saveDivisoes(event));
+    elements.divisoesResetButton.addEventListener("click", () => {
+      divisoesDraft = new Map(DEFAULT_CATEGORY_TARGETS);
+      setMessage(elements.divisoesMessage);
+      renderDivisoes();
+    });
+    elements.divisoesCancelButton.addEventListener("click", () => {
+      divisoesDraft = new Map(getCategoryTargets());
+      setMessage(elements.divisoesMessage);
+      renderDivisoes();
+    });
+    elements.divisoesRendaButton.addEventListener("click", () => {
+      showAppScreen("dashboard");
+      showIncomeEdit(true);
+    });
     elements.contasPrevButton.addEventListener("click", () => {
       contasMes = addMonthsISO(contasMes || competenciaMonthISO(new Date()), -1);
       renderContas();
