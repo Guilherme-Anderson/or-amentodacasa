@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const APP_VERSION = "2.14.1";
+  const APP_VERSION = "2.15.0";
   const OFFLINE_QUEUE_KEY = "gastos-da-casa-offline-v2";
   const THEME_STORAGE_KEY = "gastos-da-casa-theme";
   const LAST_FORMA_KEY = "gastos-da-casa-last-forma";
@@ -210,6 +210,9 @@
     contaValor: document.querySelector("#conta-valor"),
     contaForma: document.querySelector("#conta-forma"),
     contaDia: document.querySelector("#conta-dia"),
+    contaAuto: document.querySelector("#conta-auto"),
+    contaAutoHint: document.querySelector("#conta-auto-hint"),
+    contasVerFatura: document.querySelector("#contas-ver-fatura"),
     contaOrcamento: document.querySelector("#conta-orcamento"),
     contaFormMessage: document.querySelector("#conta-form-message"),
     contaDeleteButton: document.querySelector("#conta-delete-button"),
@@ -267,6 +270,9 @@
   let editingContaId = null;
   let payingContaId = null;
   const contasBusy = new Set();
+  // Colunas de lançamento automático (SQL da v2.15); sem elas o resto das contas funciona.
+  let contasAutoDisponivel = true;
+  let contasAutoRunning = false;
 
   const moneyFormatter = new Intl.NumberFormat("pt-BR", {
     style: "currency",
@@ -1345,8 +1351,10 @@
         </div>`
       : "";
 
+    const contaFixaIds = new Set(contasBaixas.map((baixa) => baixa.id));
     const purchaseRows = purchases
       .map((item) => {
+        const fixa = contaFixaIds.has(item.id) || item.conta_fixa_id ? " · conta fixa" : "";
         const purchaseDate = new Date(item.data_compra || item.ocorrido_em);
         const dateLabel = Number.isNaN(purchaseDate.getTime())
           ? "Data inválida"
@@ -1358,15 +1366,58 @@
           <div class="report-row">
             <div class="report-row-main">
               <span class="report-row-name">${escapeHtml(item.gasto)}</span>
-              <span class="report-row-meta">${escapeHtml(getMemberLabel(item.user_id))}${parcela} · compra ${escapeHtml(dateLabel)} · ${escapeHtml(item.orcamento || "Sem categoria")}</span>
+              <span class="report-row-meta">${escapeHtml(getMemberLabel(item.user_id))}${parcela} · compra ${escapeHtml(dateLabel)} · ${escapeHtml(item.orcamento || "Sem categoria")}${fixa}</span>
             </div>
             <span class="report-row-value">${moneyFormatter.format(Number(item.valor || 0))}</span>
           </div>`;
       })
       .join("");
 
-    elements.cardPurchasesList.innerHTML = (saldoRow + purchaseRows) ||
+    elements.cardPurchasesList.innerHTML = (saldoRow + purchaseRows + contasPrevistasCartaoHtml(cardCompetencia)) ||
       '<p class="empty-state">Nenhuma compra no crédito nesta fatura.</p>';
+  }
+
+  // Contas fixas no crédito que ainda vão cair nesta fatura (sem lançamento ainda).
+  function contasPrevistasCartaoHtml(competencia) {
+    if (!contasLoaded || contasLoadError) return "";
+    // Mês das contas cujo ciclo fecha nesta fatura (com vencimento depois do fechamento, o mês anterior).
+    const mes = [-1, -2, 0]
+      .map((offset) => addMonthsISO(competencia, offset))
+      .find((candidato) => sameCompetencia(cartaoCiclo(candidato).competencia, competencia));
+    if (!mes) return "";
+
+    const previstas = contasDoMes(mes)
+      .filter((conta) => conta.forma === "NUBANK" && !contaBaixa(conta.id, mes))
+      .map((conta) => ({ conta, quando: contaCobrancaCartao(conta, mes) }))
+      .sort((a, b) => (a.quando?.getTime() ?? Infinity) - (b.quando?.getTime() ?? Infinity));
+    if (!previstas.length) return "";
+
+    const total = previstas.reduce((sum, item) => sum + Number(item.conta.valor || 0), 0);
+    const rows = previstas
+      .map(({ conta, quando }) => {
+        const auto = contaAutoNoMes(conta, mes);
+        const passou = quando && startOfDay(quando) < startOfDay(new Date());
+        const dia = quando
+          ? `${passou ? "caiu" : "cai"} ${dayMonthFormatter.format(quando)}`
+          : "sem dia definido";
+        const como = auto && !passou ? "lança sozinho" : "falta dar o check em Contas fixas";
+        const valor = Number(conta.valor || 0);
+        return `
+          <div class="report-row is-forecast">
+            <div class="report-row-main">
+              <span class="report-row-name">${escapeHtml(conta.nome)}</span>
+              <span class="report-row-meta">Conta fixa · ${escapeHtml(dia)} · ${como}</span>
+            </div>
+            <span class="report-row-value">${valor > 0 ? moneyFormatter.format(valor) : "a definir"}</span>
+          </div>`;
+      })
+      .join("");
+
+    return `
+      <div class="report-row forecast-head">
+        <span>Contas fixas desta fatura ainda sem lançamento (${previstas.length})</span>
+        <span>+ ${moneyFormatter.format(total)}</span>
+      </div>${rows}`;
   }
 
   function showCardConfigEdit(show) {
@@ -1540,8 +1591,14 @@
   // crédito). Dar o check cria um lançamento normal em gastos, ligado à conta e
   // ao mês (conta_fixa_id + conta_fixa_mes): é essa ligação que mostra a conta
   // como paga, e excluir o lançamento volta a conta para "a pagar".
-  const CONTAS_SELECT = "id,nome,valor,forma,orcamento,dia_vencimento,ativa,criado_em";
-  const CONTAS_BAIXA_SELECT = "id,user_id,valor,forma,ocorrido_em,competencia,conta_fixa_id,conta_fixa_mes";
+  const CONTAS_SELECT_BASE = "id,nome,valor,forma,orcamento,dia_vencimento,ativa,criado_em";
+  const CONTAS_SELECT_AUTO = `${CONTAS_SELECT_BASE},automatico,automatico_desde`;
+  const contasSelect = () => (contasAutoDisponivel ? CONTAS_SELECT_AUTO : CONTAS_SELECT_BASE);
+  const CONTAS_BAIXA_SELECT =
+    "id,user_id,valor,forma,ocorrido_em,competencia,observacao,conta_fixa_id,conta_fixa_mes";
+  const CONTA_AUTO_OBS = "Conta fixa automática";
+  const CONTAS_AUTO_SETUP_MESSAGE =
+    "Para lançar sozinho, rode uma vez o arquivo atualizacao-banco-v2.15.sql no SQL Editor do Supabase.";
   const EXPENSE_SELECT_WITH_CONTA =
     "id,user_id,gasto,valor,forma,parcelas,orcamento,ocorrido_em,observacao,data_compra,competencia," +
     "grupo_parcelamento,parcela_num,parcela_total,foto_path,conta_fixa_id,conta_fixa_mes";
@@ -1619,6 +1676,46 @@
     return new Date(date.getFullYear(), date.getMonth(), date.getDate());
   }
 
+  // Dia em que a conta cai no mês da tela: no PIX, o vencimento daquele mês;
+  // no crédito, o dia da cobrança dentro do ciclo.
+  function contaDataNoMes(conta, mes) {
+    if (conta.forma === "NUBANK") return contaCobrancaCartao(conta, mes);
+    const dia = Number(conta.dia_vencimento) || 0;
+    if (!dia) return null;
+    const { year, month } = competenciaParts(mes);
+    return new Date(year, month - 1, Math.min(dia, new Date(year, month, 0).getDate()), 12, 0, 0);
+  }
+
+  // "AAAA-MM-DD" do banco como data local (sem o fuso empurrar para o dia anterior).
+  function parseDateOnly(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ""));
+    return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null;
+  }
+
+  function dateOnlyISO(date) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-` +
+      String(date.getDate()).padStart(2, "0");
+  }
+
+  // Conta automática: lança sozinha no dia, a partir da data em que o automático foi ligado
+  // (ou do dia seguinte a um lançamento automático desfeito). Devolve o dia, ou null.
+  function contaAutoNoMes(conta, mes) {
+    if (!contasAutoDisponivel || !conta.automatico || conta.ativa === false) return null;
+    if (!(Number(conta.valor) > 0)) return null;
+    const desde = parseDateOnly(conta.automatico_desde);
+    const quando = contaDataNoMes(conta, mes);
+    if (!desde || !quando || quando < desde) return null;
+    return quando;
+  }
+
+  function isBaixaAutomatica(baixa) {
+    return String(baixa?.observacao || "").startsWith(CONTA_AUTO_OBS);
+  }
+
+  function isContasAutoColumnError(error) {
+    return String(error?.message || "").toLowerCase().includes("automatico");
+  }
+
   // Situação da conta no mês: paga, vence, vence hoje, venceu ou atrasada.
   // No crédito a cobrança é automática, então nunca fica "atrasada": só mostra
   // quando cai ou que já caiu e falta confirmar o valor.
@@ -1626,8 +1723,16 @@
     if (baixa) {
       const paidDate = new Date(baixa.ocorrido_em);
       const dateLabel = Number.isNaN(paidDate.getTime()) ? "" : ` ${dayMonthFormatter.format(paidDate)}`;
-      const verbo = conta.forma === "NUBANK" ? "Lançado" : "Pago";
+      const verbo = isBaixaAutomatica(baixa)
+        ? "Lançado sozinho"
+        : conta.forma === "NUBANK" ? "Lançado" : "Pago";
       return { text: `${verbo}${dateLabel} · ${getMemberLabel(baixa.user_id)}`, tone: "paid" };
+    }
+
+    // Automática e o dia ainda não chegou (no dia, o app lança ao abrir).
+    const auto = contaAutoNoMes(conta, mes);
+    if (auto && startOfDay(auto) >= startOfDay(new Date())) {
+      return { text: `Lança sozinho ${dayMonthFormatter.format(auto)}`, tone: "auto" };
     }
 
     if (conta.forma === "NUBANK") {
@@ -1740,8 +1845,7 @@
     const ciclo = cartaoCiclo(contasMes);
     elements.contasCreditoCiclo.textContent =
       `Ciclo de ${dayMonthFormatter.format(ciclo.start)} a ${dayMonthFormatter.format(ciclo.end)} · ` +
-      `fatura que vence ${dayMonthFormatter.format(ciclo.vencimento)}. A cobrança é automática: ` +
-      "o check só confirma o valor e cria o lançamento.";
+      `fatura que vence ${dayMonthFormatter.format(ciclo.vencimento)}.`;
 
     let previsto = 0;
     let pago = 0;
@@ -1791,10 +1895,17 @@
 
     contasLoadPromise = (async () => {
       try {
-        const [contasResult, baixasResult] = await Promise.all([
-          supabaseClient.from("contas_fixas").select(CONTAS_SELECT).order("nome", { ascending: true }),
+        const fetchContas = () =>
+          supabaseClient.from("contas_fixas").select(contasSelect()).order("nome", { ascending: true });
+        let [contasResult, baixasResult] = await Promise.all([
+          fetchContas(),
           supabaseClient.from("gastos").select(CONTAS_BAIXA_SELECT).not("conta_fixa_id", "is", null)
         ]);
+        // Banco sem o SQL da v2.15: as contas funcionam, só sem o lançamento automático.
+        if (contasResult.error && contasAutoDisponivel && isContasAutoColumnError(contasResult.error)) {
+          contasAutoDisponivel = false;
+          contasResult = await fetchContas();
+        }
         if (contasResult.error) throw contasResult.error;
         if (baixasResult.error) throw baixasResult.error;
 
@@ -1816,10 +1927,131 @@
       } finally {
         contasLoadPromise = null;
         renderContas();
+        if (activeScreen === "card") renderCard();
       }
+      void lancarContasAutomaticas();
     })();
 
     return contasLoadPromise;
+  }
+
+  // Lança as contas automáticas cujo dia já chegou e que ainda não têm lançamento.
+  // Roda no aparelho de quem abrir o app primeiro; o índice único do banco impede
+  // que os dois lancem a mesma conta. O lançamento leva a data do vencimento.
+  async function lancarContasAutomaticas() {
+    if (contasAutoRunning || !contasAutoDisponivel || !contasLoaded || contasLoadError) return;
+    // Espera os lançamentos e o ciclo do cartão (loadRecent) para não desencontrar as listas.
+    if (historyNeedsRefresh || !cardConfig) return;
+    if (!navigator.onLine || !supabaseClient || !currentSession?.user) return;
+
+    contasAutoRunning = true;
+    const lancadas = [];
+    let conflito = false;
+    try {
+      const agora = new Date();
+      const atual = competenciaMonthISO(agora);
+      const limiteInicio = addMonthsISO(atual, -12);
+
+      for (const conta of contasFixas) {
+        const desde = parseDateOnly(conta.automatico_desde);
+        if (!conta.automatico || !desde) continue;
+        const criadaMes = competenciaMonthISO(conta.criado_em);
+        // Começa um mês antes de "desde": no crédito, o ciclo do mês anterior termina no mês seguinte.
+        let mes = addMonthsISO(competenciaMonthISO(desde), -1);
+        if (competenciaIsAfter(limiteInicio, mes)) mes = limiteInicio;
+
+        for (; !competenciaIsAfter(mes, atual); mes = addMonthsISO(mes, 1)) {
+          if (competenciaIsAfter(criadaMes, mes) || contaBaixa(conta.id, mes)) continue;
+          const quando = contaAutoNoMes(conta, mes);
+          if (!quando || startOfDay(quando) > agora) continue;
+          try {
+            await inserirBaixa(conta, mes, Number(conta.valor), quando, true);
+            lancadas.push(conta.nome);
+          } catch (error) {
+            if (error?.code === "23505") {
+              conflito = true; // o outro aparelho lançou primeiro
+              continue;
+            }
+            throw error;
+          }
+        }
+      }
+    } catch (error) {
+      console.error("Erro ao lançar contas automáticas:", error);
+    } finally {
+      contasAutoRunning = false;
+    }
+
+    if (lancadas.length) {
+      refreshExpenseViews();
+      renderContas();
+      const nomes = [...new Set(lancadas)];
+      showToast(
+        `Lançado sozinho: ${nomes.slice(0, 3).join(", ")}` +
+        (nomes.length > 3 ? ` e mais ${nomes.length - 3}` : "") + "."
+      );
+    }
+    if (conflito) void loadContasFixas();
+  }
+
+  // Cria o lançamento da conta no mês. Usado pelo check, pelo "outro valor" e pelo automático.
+  async function inserirBaixa(conta, mes, valor, occurredAt, automatico = false) {
+    const isNubank = conta.forma === "NUBANK";
+    const cfg = cardConfig || DEFAULT_CARD_CONFIG;
+    const competencia = isNubank
+      ? competenciaFromPurchase(occurredAt, cfg.dia_fechamento, cfg.dia_vencimento)
+      : mes;
+    const mesLabel = competenciaLabel(mes).toLowerCase();
+
+    const payload = {
+      gasto: conta.nome,
+      valor,
+      forma: conta.forma,
+      parcelas: isNubank ? 1 : 0,
+      orcamento: ALLOWED_BUDGET_CATEGORIES.has(conta.orcamento) ? conta.orcamento : "Custo Fixo",
+      ocorrido_em: occurredAt.toISOString(),
+      data_compra: occurredAt.toISOString(),
+      competencia,
+      parcela_num: 1,
+      parcela_total: 1,
+      observacao: automatico ? `${CONTA_AUTO_OBS} de ${mesLabel}` : `Conta fixa de ${mesLabel}`,
+      foto_path: null,
+      client_id: randomUuid(),
+      conta_fixa_id: conta.id,
+      conta_fixa_mes: mes
+    };
+
+    const { data, error } = await supabaseClient
+      .from("gastos")
+      .insert(payload)
+      .select(EXPENSE_SELECT_WITH_CONTA)
+      .single();
+    if (error) throw error;
+
+    contasBaixas.push(data);
+    if (!historyNeedsRefresh) {
+      allExpenses = [{ ...data, competencia: data.competencia || competencia }, ...allExpenses];
+    }
+    return data;
+  }
+
+  // Desfazer um lançamento automático empurra o "desde" para o dia seguinte,
+  // senão o app lançaria a conta de novo na próxima abertura.
+  async function pularAutomatico(conta, mes) {
+    const quando = contaAutoNoMes(conta, mes);
+    if (!quando) return;
+    const proximo = new Date(quando.getFullYear(), quando.getMonth(), quando.getDate() + 1);
+    const novoDesde = dateOnlyISO(proximo);
+    const { error } = await supabaseClient
+      .from("contas_fixas")
+      .update({ automatico_desde: novoDesde, atualizado_em: new Date().toISOString() })
+      .eq("id", conta.id);
+    if (error) {
+      console.error("Erro ao atualizar o automático:", error);
+      showToast(`Atenção: ${conta.nome} pode ser lançada de novo (${error.message}).`);
+      return;
+    }
+    conta.automatico_desde = novoDesde;
   }
 
   // Um lançamento criado ou excluído pelas contas fixas atualiza as outras telas sem recarregar tudo.
@@ -1869,43 +2101,8 @@
     renderContas();
 
     try {
-      const occurredAt = contaPaymentDate(conta, mes);
-      const isNubank = conta.forma === "NUBANK";
-      const cfg = cardConfig || DEFAULT_CARD_CONFIG;
-      const competencia = isNubank
-        ? competenciaFromPurchase(occurredAt, cfg.dia_fechamento, cfg.dia_vencimento)
-        : mes;
-
-      const payload = {
-        gasto: conta.nome,
-        valor,
-        forma: conta.forma,
-        parcelas: isNubank ? 1 : 0,
-        orcamento: ALLOWED_BUDGET_CATEGORIES.has(conta.orcamento) ? conta.orcamento : "Custo Fixo",
-        ocorrido_em: occurredAt.toISOString(),
-        data_compra: occurredAt.toISOString(),
-        competencia,
-        parcela_num: 1,
-        parcela_total: 1,
-        observacao: `Conta fixa de ${competenciaLabel(mes).toLowerCase()}`,
-        foto_path: null,
-        client_id: randomUuid(),
-        conta_fixa_id: conta.id,
-        conta_fixa_mes: mes
-      };
-
-      const { data, error } = await supabaseClient
-        .from("gastos")
-        .insert(payload)
-        .select(EXPENSE_SELECT_WITH_CONTA)
-        .single();
-      if (error) throw error;
-
-      contasBaixas.push(data);
-      if (!historyNeedsRefresh) {
-        allExpenses = [{ ...data, competencia: data.competencia || competencia }, ...allExpenses];
-        refreshExpenseViews();
-      }
+      await inserirBaixa(conta, mes, valor, contaPaymentDate(conta, mes));
+      if (!historyNeedsRefresh) refreshExpenseViews();
 
       if (atualizarFixo && Math.abs(valor - Number(conta.valor || 0)) > 0.004) {
         const { error: updateError } = await supabaseClient
@@ -1947,9 +2144,11 @@
       return;
     }
 
+    const automatica = Boolean(contaAutoNoMes(conta, baixa.conta_fixa_mes));
     const confirmed = await askConfirmation(
       `Desmarcar "${conta.nome}" de ${competenciaLabel(baixa.conta_fixa_mes).toLowerCase()}? ` +
-      `O lançamento de ${moneyFormatter.format(Number(baixa.valor || 0))} será excluído.`
+      `O lançamento de ${moneyFormatter.format(Number(baixa.valor || 0))} será excluído.` +
+      (automatica ? " Como ela é automática, não vai ser lançada de novo neste mês." : "")
     );
     if (!confirmed) return;
 
@@ -1958,6 +2157,7 @@
     try {
       const { error } = await supabaseClient.from("gastos").delete().eq("id", baixa.id);
       if (error) throw error;
+      if (automatica) await pularAutomatico(conta, baixa.conta_fixa_mes);
 
       contasBaixas = contasBaixas.filter((item) => item.id !== baixa.id);
       if (allExpenses.some((expense) => expense.id === baixa.id)) {
@@ -2058,6 +2258,12 @@
     elements.contaForma.value = conta?.forma || "PIX";
     elements.contaDia.value = conta?.dia_vencimento || "";
     elements.contaOrcamento.value = conta?.orcamento || "Custo Fixo";
+    elements.contaAuto.checked = Boolean(contasAutoDisponivel && conta?.automatico);
+    elements.contaAuto.disabled = !contasAutoDisponivel;
+    elements.contaAutoHint.textContent = contasAutoDisponivel
+      ? "No dia do vencimento o app cria o lançamento com o valor fixo. Se o valor mudar, edite o lançamento depois."
+      : CONTAS_AUTO_SETUP_MESSAGE;
+    elements.contaAutoHint.classList.toggle("hidden", contasAutoDisponivel && !elements.contaAuto.checked);
     elements.contaDeleteButton.classList.toggle("hidden", !conta);
     elements.contaSaveButton.textContent = conta ? "Salvar alterações" : "Salvar";
     setMessage(elements.contaFormMessage);
@@ -2109,11 +2315,24 @@
       setMessage(elements.contaFormMessage, "Escolha uma categoria.", "error");
       return;
     }
+    const automatico = contasAutoDisponivel && elements.contaAuto.checked;
+    if (automatico && !dia) {
+      setMessage(elements.contaFormMessage, "Para lançar sozinho, informe o dia do vencimento.", "error");
+      elements.contaDia.focus();
+      return;
+    }
+    if (automatico && !(valor > 0)) {
+      setMessage(elements.contaFormMessage, "Para lançar sozinho, informe o valor fixo.", "error");
+      elements.contaValor.focus();
+      return;
+    }
     if (!navigator.onLine || !supabaseClient || !currentSession?.user) {
       setMessage(elements.contaFormMessage, "Sem conexão: tente de novo quando a internet voltar.", "error");
       return;
     }
 
+    const editingId = editingContaId;
+    const anterior = editingId ? contasFixas.find((conta) => conta.id === editingId) : null;
     const payload = {
       nome,
       valor,
@@ -2122,7 +2341,13 @@
       dia_vencimento: dia,
       atualizado_em: new Date().toISOString()
     };
-    const editingId = editingContaId;
+    if (contasAutoDisponivel) {
+      payload.automatico = automatico;
+      // Liga a partir de hoje: não lança meses ou dias que já passaram (podem ter sido pagos à mão).
+      payload.automatico_desde = automatico
+        ? (anterior?.automatico && anterior.automatico_desde) || dateOnlyISO(new Date())
+        : null;
+    }
     const label = editingId ? "Salvar alterações" : "Salvar";
     setLoading(elements.contaSaveButton, true, "Salvando...", label);
 
@@ -2130,7 +2355,7 @@
       const query = editingId
         ? supabaseClient.from("contas_fixas").update(payload).eq("id", editingId)
         : supabaseClient.from("contas_fixas").insert(payload);
-      const { data, error } = await query.select(CONTAS_SELECT).single();
+      const { data, error } = await query.select(contasSelect()).single();
       if (error) throw error;
 
       contasFixas = editingId
@@ -2139,7 +2364,9 @@
       contasLoaded = true;
       hideContaForm();
       renderContas();
+      if (activeScreen === "card") renderCard();
       showToast(editingId ? "Conta atualizada." : `${nome} cadastrada.`);
+      void lancarContasAutomaticas();
     } catch (error) {
       console.error("Erro ao salvar conta fixa:", error);
       setMessage(
@@ -2782,6 +3009,13 @@
       void renderNotas();
       if (activeScreen === "contas") renderContas();
       historyNeedsRefresh = false;
+      // Contas fixas carregam junto na abertura: lançam as automáticas do dia e
+      // mostram, no Cartão, as que ainda vão cair na fatura.
+      if (!contasLoaded && contasLoadError !== "setup") {
+        void loadContasFixas();
+      } else {
+        void lancarContasAutomaticas();
+      }
     } catch (error) {
       elements.recentList.innerHTML = `<p class="empty-state">Não foi possível carregar: ${escapeHtml(
         error?.message || "erro desconhecido"
@@ -3085,8 +3319,16 @@
       if (error) throw error;
 
       allExpenses = allExpenses.filter((expense) => expense.id !== item.id);
-      // Se era a baixa de uma conta fixa, a conta volta para "a pagar".
+      // Se era a baixa de uma conta fixa, a conta volta para "a pagar" (e uma
+      // automática não é lançada de novo naquele mês).
+      const baixaExcluida = contasBaixas.find((baixa) => baixa.id === item.id);
       contasBaixas = contasBaixas.filter((baixa) => baixa.id !== item.id);
+      const contaExcluida = baixaExcluida &&
+        contasFixas.find((conta) => conta.id === baixaExcluida.conta_fixa_id);
+      if (contaExcluida && contaAutoNoMes(contaExcluida, baixaExcluida.conta_fixa_mes)) {
+        await pularAutomatico(contaExcluida, baixaExcluida.conta_fixa_mes);
+      }
+      renderCard();
       populateHistoryFilters();
       applyHistoryFilters();
       populateDashboardFilters();
@@ -3166,6 +3408,7 @@
       contasBaixas = [];
       contasMes = "";
       contasLoaded = false;
+      contasAutoDisponivel = true;
       contasLoadError = "";
       hideContaForm();
       closeContaPay();
@@ -3646,6 +3889,13 @@
     elements.contaCancelButton.addEventListener("click", hideContaForm);
     elements.contaDeleteButton.addEventListener("click", () => void deleteConta());
     elements.contaValor.addEventListener("blur", formatMoneyInput);
+    elements.contaAuto.addEventListener("change", () => {
+      elements.contaAutoHint.classList.toggle("hidden", contasAutoDisponivel && !elements.contaAuto.checked);
+    });
+    elements.contasVerFatura.addEventListener("click", () => {
+      cardCompetencia = cartaoCiclo(contasMes || competenciaMonthISO(new Date())).competencia;
+      showAppScreen("card");
+    });
     elements.contaPayForm.addEventListener("submit", (event) => void handleContaPaySubmit(event));
     elements.contaPayCancel.addEventListener("click", closeContaPay);
     elements.contaPayValue.addEventListener("blur", formatMoneyInput);
@@ -3742,6 +3992,8 @@
       if (document.visibilityState !== "visible") return;
       void flushOfflineQueue();
       void syncPendingPhotos();
+      // App aberto de um dia para o outro: confere as contas automáticas que venceram.
+      if (contasLoaded) void loadContasFixas();
     });
 
     registerServiceWorker();

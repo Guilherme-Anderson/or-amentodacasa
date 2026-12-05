@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#f4f7fb" />
   <meta name="description" content="Registro rápido dos gastos da casa." />
-  <link rel="icon" href="icons/icon-192.png?v=2.14.1" />
-  <link rel="apple-touch-icon" href="icons/icon-192.png?v=2.14.1" />
+  <link rel="icon" href="icons/icon-192.png?v=2.15.0" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png?v=2.15.0" />
   <link rel="manifest" href="manifest.json" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -40,10 +40,10 @@
     })();
   </script>
 
-  <link rel="stylesheet" href="styles.css?v=2.14.1" />
+  <link rel="stylesheet" href="styles.css?v=2.15.0" />
   <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script>
-  <script defer src="config.js?v=2.14.1"></script>
-  <script defer src="app.js?v=2.14.1"></script>
+  <script defer src="config.js?v=2.15.0"></script>
+  <script defer src="app.js?v=2.15.0"></script>
   <title>Gastos da Casa</title>
 </head>
 <body>
@@ -819,7 +819,10 @@
             <h2 id="contas-credito-title" class="dashboard-goals-title">No crédito (Nubank)</h2>
             <span id="contas-credito-meta" class="contas-group-meta"></span>
           </div>
-          <p id="contas-credito-ciclo" class="contas-group-note"></p>
+          <p class="contas-group-note">
+            <span id="contas-credito-ciclo"></span>
+            <button id="contas-ver-fatura" type="button" class="contas-link">Ver fatura no Cartão ›</button>
+          </p>
           <div id="contas-credito-list" class="contas-list"></div>
         </section>
 
@@ -866,6 +869,11 @@
                 </select>
               </label>
             </div>
+            <label class="inline-check conta-auto">
+              <input id="conta-auto" type="checkbox" />
+              <span>Lançar sozinho no dia <small>(débito automático, boleto agendado ou cartão)</small></span>
+            </label>
+            <small id="conta-auto-hint" class="conta-form-hint hidden"></small>
             <small class="conta-form-hint">O valor fixo é a referência. Quando a conta variar, mude o valor na hora de dar baixa.</small>
             <p id="conta-form-message" class="form-message" role="status"></p>
             <div class="conta-form-actions">

@@ -2838,3 +2838,31 @@ html[data-theme="dark"] .only-light { display: none; }
 
   #contas-screen > .contas-group { align-self: start; }
 }
+
+/* Versão 2.15 — contas automáticas e ligação com o Cartão */
+.contas-link {
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font: inherit;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.contas-link:hover { text-decoration: underline; }
+
+.conta-auto { margin-top: 2px; }
+.conta-auto small { color: var(--muted); font-weight: 500; }
+
+.conta-status.auto { color: var(--primary); font-weight: 700; }
+
+.card-purchases-rows .report-row.is-forecast { background: transparent; opacity: .78; }
+.card-purchases-rows .report-row.is-forecast .report-row-name { font-style: italic; }
+.card-purchases-rows .report-row.forecast-head {
+  background: var(--surface-soft, transparent);
+  font-size: .76rem;
+  font-weight: 750;
+  color: var(--muted);
+}
