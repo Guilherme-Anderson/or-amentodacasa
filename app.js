@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const APP_VERSION = "2.14.0";
+  const APP_VERSION = "2.14.1";
   const OFFLINE_QUEUE_KEY = "gastos-da-casa-offline-v2";
   const THEME_STORAGE_KEY = "gastos-da-casa-theme";
   const LAST_FORMA_KEY = "gastos-da-casa-last-forma";
@@ -202,6 +202,7 @@
     contasPixList: document.querySelector("#contas-pix-list"),
     contasCreditoMeta: document.querySelector("#contas-credito-meta"),
     contasCreditoList: document.querySelector("#contas-credito-list"),
+    contasCreditoCiclo: document.querySelector("#contas-credito-ciclo"),
     contasAddButton: document.querySelector("#contas-add-button"),
     contaForm: document.querySelector("#conta-form"),
     contaFormTitle: document.querySelector("#conta-form-title"),
@@ -1586,12 +1587,58 @@
       });
   }
 
+  // Contas no crédito seguem o ciclo do cartão, não o mês do calendário: o mês
+  // da tela é o ciclo que abre nele, do dia seguinte ao fechamento até o
+  // fechamento do mês seguinte. Com fechamento no dia 3, dezembro vai de 04/12
+  // a 03/01, e tudo o que cai nele entra na fatura que vence em janeiro. Assim
+  // a Netflix do dia 1 de dezembro fica no ciclo de novembro (a fatura que fechou
+  // dia 3) e a de dezembro é a cobrança de 01/01.
+  function cartaoCiclo(mes) {
+    const cfg = cardConfig || DEFAULT_CARD_CONFIG;
+    const closing = Number(cfg.dia_fechamento) || DEFAULT_CARD_CONFIG.dia_fechamento;
+    const due = Number(cfg.dia_vencimento) || DEFAULT_CARD_CONFIG.dia_vencimento;
+    const { year, month } = competenciaParts(mes);
+    const noon = (y, m, d) => new Date(y, m, Math.min(d, new Date(y, m + 1, 0).getDate()), 12, 0, 0);
+    const start = noon(year, month - 1, closing + 1);
+    const end = noon(year, month, closing);
+    const competencia = competenciaFromPurchase(start, closing, due);
+    const parts = competenciaParts(competencia);
+    return { start, end, closing, competencia, vencimento: noon(parts.year, parts.month - 1, due) };
+  }
+
+  // Dia em que a conta cai no cartão dentro do ciclo do mês (null sem dia definido).
+  function contaCobrancaCartao(conta, mes) {
+    const dia = Number(conta.dia_vencimento) || 0;
+    if (!dia) return null;
+    const { year, month } = competenciaParts(mes);
+    const m = dia > cartaoCiclo(mes).closing ? month - 1 : month;
+    return new Date(year, m, Math.min(dia, new Date(year, m + 1, 0).getDate()), 12, 0, 0);
+  }
+
+  function startOfDay(date) {
+    return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  }
+
   // Situação da conta no mês: paga, vence, vence hoje, venceu ou atrasada.
+  // No crédito a cobrança é automática, então nunca fica "atrasada": só mostra
+  // quando cai ou que já caiu e falta confirmar o valor.
   function contaStatus(conta, baixa, mes) {
     if (baixa) {
       const paidDate = new Date(baixa.ocorrido_em);
       const dateLabel = Number.isNaN(paidDate.getTime()) ? "" : ` ${dayMonthFormatter.format(paidDate)}`;
-      return { text: `Pago${dateLabel} · ${getMemberLabel(baixa.user_id)}`, tone: "paid" };
+      const verbo = conta.forma === "NUBANK" ? "Lançado" : "Pago";
+      return { text: `${verbo}${dateLabel} · ${getMemberLabel(baixa.user_id)}`, tone: "paid" };
+    }
+
+    if (conta.forma === "NUBANK") {
+      const cobranca = contaCobrancaCartao(conta, mes);
+      if (!cobranca) return { text: "No cartão", tone: "" };
+      const label = dayMonthFormatter.format(cobranca);
+      const hoje = startOfDay(new Date()).getTime();
+      const dia = startOfDay(cobranca).getTime();
+      if (dia === hoje) return { text: "Cai hoje no cartão", tone: "today" };
+      if (dia < hoje) return { text: `Caiu no cartão ${label} · confirme`, tone: "charged" };
+      return { text: `Cai no cartão ${label}`, tone: "" };
     }
 
     const dia = Number(conta.dia_vencimento) || 0;
@@ -1683,7 +1730,18 @@
 
     const contas = contasDoMes(contasMes);
     const pix = contas.filter((conta) => conta.forma !== "NUBANK");
-    const credito = contas.filter((conta) => conta.forma === "NUBANK");
+    // Crédito na ordem em que cai no cartão dentro do ciclo (a do dia 1 vem por último).
+    const credito = contas
+      .filter((conta) => conta.forma === "NUBANK")
+      .map((conta, index) => ({ conta, index, quando: contaCobrancaCartao(conta, contasMes)?.getTime() ?? Infinity }))
+      .sort((a, b) => a.quando - b.quando || a.index - b.index)
+      .map((item) => item.conta);
+
+    const ciclo = cartaoCiclo(contasMes);
+    elements.contasCreditoCiclo.textContent =
+      `Ciclo de ${dayMonthFormatter.format(ciclo.start)} a ${dayMonthFormatter.format(ciclo.end)} · ` +
+      `fatura que vence ${dayMonthFormatter.format(ciclo.vencimento)}. A cobrança é automática: ` +
+      "o check só confirma o valor e cria o lançamento.";
 
     let previsto = 0;
     let pago = 0;
@@ -1776,8 +1834,18 @@
   }
 
   // Data do lançamento: agora, no mês atual; nos outros meses, o dia do vencimento daquele mês.
+  // No crédito a data fica sempre dentro do ciclo, para cair na fatura certa:
+  // o dia da cobrança se já passou, senão agora (ou o início do ciclo, se ainda não abriu).
   function contaPaymentDate(conta, mes) {
     const now = new Date();
+    if (conta.forma === "NUBANK") {
+      const { start, end } = cartaoCiclo(mes);
+      const cobranca = contaCobrancaCartao(conta, mes);
+      if (cobranca && cobranca <= now) return cobranca;
+      if (now < start) return cobranca || start;
+      if (now > end) return end;
+      return now;
+    }
     if (sameCompetencia(mes, competenciaMonthISO(now))) return now;
     const { year, month } = competenciaParts(mes);
     const lastDay = new Date(year, month, 0).getDate();

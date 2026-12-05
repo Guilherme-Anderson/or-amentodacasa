@@ -2614,6 +2614,15 @@ html[data-theme="dark"] .only-light { display: none; }
   text-align: right;
 }
 
+.contas-group-note {
+  margin: -4px 0 10px;
+  color: var(--muted);
+  font-size: .76rem;
+  line-height: 1.4;
+}
+
+.contas-group-note:empty { display: none; }
+
 .contas-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -2708,6 +2717,7 @@ html[data-theme="dark"] .only-light { display: none; }
 .conta-status.paid { color: var(--success); font-weight: 650; }
 .conta-status.late { color: var(--danger); font-weight: 750; }
 .conta-status.today { color: #d97706; font-weight: 750; }
+.conta-status.charged { color: #d97706; font-weight: 700; }
 
 .conta-value {
   display: flex;
