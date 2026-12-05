@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const APP_VERSION = "2.15.0";
+  const APP_VERSION = "2.15.1";
   const OFFLINE_QUEUE_KEY = "gastos-da-casa-offline-v2";
   const THEME_STORAGE_KEY = "gastos-da-casa-theme";
   const LAST_FORMA_KEY = "gastos-da-casa-last-forma";
@@ -248,6 +248,10 @@
   let cardConfig = null;
   let cardPayments = [];
   let cardCompetencia = "";
+  // Ao entrar no Cartão abre a fatura atual (a que está recebendo as compras);
+  // vira "escolhida" quando a pessoa navega pelos meses ou vem do link das contas fixas.
+  let cardCompetenciaEscolhida = false;
+  let cardManterEscolha = false;
   let cardEmAberto = 0;
   let faturaManual = false;
   let photoNotes = [];
@@ -580,6 +584,11 @@
   function showAppScreen(screenName) {
     const dataScreens = ["history", "dashboard", "report", "card", "notas"];
     const target = dataScreens.includes(screenName) || screenName === "contas" ? screenName : "entry";
+    // Entrar no Cartão (vindo de outra tela) volta para a fatura atual.
+    if (target === "card" && activeScreen !== "card") {
+      if (cardManterEscolha) cardManterEscolha = false;
+      else cardCompetenciaEscolhida = false;
+    }
     activeScreen = target;
 
     elements.entryScreen.classList.toggle("hidden", target !== "entry");
@@ -1263,18 +1272,29 @@
     }
   }
 
+  // Fatura que está recebendo as compras de hoje (depois do fechamento, já é a do mês seguinte).
+  function faturaAtualISO() {
+    const cfg = cardConfig || DEFAULT_CARD_CONFIG;
+    return competenciaFromPurchase(new Date(), cfg.dia_fechamento, cfg.dia_vencimento);
+  }
+
   function renderCard() {
-    if (!cardCompetencia) cardCompetencia = competenciaMonthISO(new Date());
+    if (!cardCompetenciaEscolhida || !cardCompetencia) cardCompetencia = faturaAtualISO();
 
     const cfg = cardConfig || DEFAULT_CARD_CONFIG;
     const { month } = competenciaParts(cardCompetencia);
+    const atual = faturaAtualISO();
+    const situacao = sameCompetencia(cardCompetencia, atual)
+      ? " · fatura atual, em aberto"
+      : competenciaIsAfter(atual, cardCompetencia) ? " · fechada" : " · próxima";
 
     elements.cardConfigSummary.textContent =
       `Fecha dia ${cfg.dia_fechamento} · vence dia ${cfg.dia_vencimento}`;
     elements.cardPeriod.textContent = competenciaLabel(cardCompetencia);
     elements.cardCycleInfo.textContent =
       `Fecha ${String(cfg.dia_fechamento).padStart(2, "0")}/${String(month).padStart(2, "0")}` +
-      ` · vence ${String(cfg.dia_vencimento).padStart(2, "0")}/${String(month).padStart(2, "0")}`;
+      ` · vence ${String(cfg.dia_vencimento).padStart(2, "0")}/${String(month).padStart(2, "0")}` +
+      situacao;
 
     const purchases = allExpenses
       .filter((item) => item.forma === "NUBANK" && sameCompetencia(item.competencia, cardCompetencia))
@@ -3399,6 +3419,7 @@
       cardConfig = null;
       cardPayments = [];
       cardCompetencia = "";
+      cardCompetenciaEscolhida = false;
       cardEmAberto = 0;
       faturaManual = false;
       showCardConfigEdit(false);
@@ -3894,6 +3915,8 @@
     });
     elements.contasVerFatura.addEventListener("click", () => {
       cardCompetencia = cartaoCiclo(contasMes || competenciaMonthISO(new Date())).competencia;
+      cardCompetenciaEscolhida = true;
+      cardManterEscolha = true;
       showAppScreen("card");
     });
     elements.contaPayForm.addEventListener("submit", (event) => void handleContaPaySubmit(event));
@@ -3903,11 +3926,13 @@
       if (event.target === elements.contaPayOverlay) closeContaPay();
     });
     elements.cardPrevButton.addEventListener("click", () => {
-      cardCompetencia = addMonthsISO(cardCompetencia || competenciaMonthISO(new Date()), -1);
+      cardCompetencia = addMonthsISO(cardCompetencia || faturaAtualISO(), -1);
+      cardCompetenciaEscolhida = true;
       renderCard();
     });
     elements.cardNextButton.addEventListener("click", () => {
-      cardCompetencia = addMonthsISO(cardCompetencia || competenciaMonthISO(new Date()), 1);
+      cardCompetencia = addMonthsISO(cardCompetencia || faturaAtualISO(), 1);
+      cardCompetenciaEscolhida = true;
       renderCard();
     });
     elements.editCardConfigButton.addEventListener("click", () => showCardConfigEdit(true));
