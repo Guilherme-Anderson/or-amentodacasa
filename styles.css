@@ -3049,3 +3049,17 @@ html[data-theme="dark"] .only-light { display: none; }
   .divisao-input { gap: 3px; }
   .divisao-input input { width: 48px; padding: 0 4px; }
 }
+
+/* Versão 2.17.1 — aviso das contas no cartão que entram no mês seguinte */
+.dashboard-next-card {
+  margin: -6px 0 14px;
+  padding: 9px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: .78rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.dashboard-next-card strong { color: var(--text); }
