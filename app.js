@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const APP_VERSION = "2.17.1";
+  const APP_VERSION = "2.17.2";
   const OFFLINE_QUEUE_KEY = "gastos-da-casa-offline-v2";
   const THEME_STORAGE_KEY = "gastos-da-casa-theme";
   const LAST_FORMA_KEY = "gastos-da-casa-last-forma";
@@ -145,7 +145,6 @@
     dashboardAvailable: document.querySelector("#dashboard-available"),
     dashboardCommitted: document.querySelector("#dashboard-committed"),
     dashboardAvailableNote: document.querySelector("#dashboard-available-note"),
-    dashboardNextCard: document.querySelector("#dashboard-next-card"),
     dashboardIncomeDisplay: document.querySelector("#dashboard-income-display"),
     dashboardIncomeValue: document.querySelector("#dashboard-income-value"),
     dashboardIncomeEdit: document.querySelector("#dashboard-income-edit"),
@@ -1071,33 +1070,6 @@
       : "";
     elements.dashboardCommitted.classList.toggle("hidden", committedTotal <= 0.004);
 
-    // Contas no cartão do ciclo que abre neste mês: só contam no mês da fatura (o seguinte).
-    const mesISO = firstDayISO(year, month - 1);
-    const ciclo = cartaoCiclo(mesISO);
-    const cartaoProximo = contasLoaded && !contasLoadError && !sameCompetencia(ciclo.competencia, mesISO)
-      ? contasDoMes(mesISO).filter((conta) =>
-        conta.forma === "NUBANK" && !contaBaixa(conta.id, mesISO) && Number(conta.valor) > 0)
-      : [];
-    if (cartaoProximo.length) {
-      const porCategoria = new Map();
-      for (const conta of cartaoProximo) {
-        const category = ALLOWED_BUDGET_CATEGORIES.has(conta.orcamento) ? conta.orcamento : "Custo Fixo";
-        porCategoria.set(category, (porCategoria.get(category) || 0) + Number(conta.valor));
-      }
-      const totalCartao = cartaoProximo.reduce((sum, conta) => sum + Number(conta.valor), 0);
-      const detalhe = [...porCategoria.entries()]
-        .sort((a, b) => b[1] - a[1])
-        .map(([category, value]) => `${escapeHtml(shortCategoryLabel(category))} ${moneyFormatter.format(value)}`)
-        .join(" · ");
-      const proximoMes = competenciaLabel(ciclo.competencia).toLowerCase().split(" de ")[0];
-      elements.dashboardNextCard.innerHTML =
-        `Contas no cartão deste ciclo (${dayMonthFormatter.format(ciclo.start)} a ${dayMonthFormatter.format(ciclo.end)}): ` +
-        `<strong>${moneyFormatter.format(totalCartao)}</strong> — ${detalhe}. ` +
-        `Entram no Painel de ${escapeHtml(proximoMes)}, quando a fatura vence (${dayMonthFormatter.format(ciclo.vencimento)}).`;
-    } else {
-      elements.dashboardNextCard.textContent = "";
-    }
-    elements.dashboardNextCard.classList.toggle("hidden", !cartaoProximo.length);
 
     const available = monthlyIncome - total - committedTotal;
     elements.dashboardAvailable.textContent = moneyFormatter.format(available);
@@ -1509,17 +1481,11 @@
       .find((candidato) => sameCompetencia(cartaoCiclo(candidato).competencia, competencia)) || null;
   }
 
-  // Contas fixas ainda sem lançamento que vão cair na competência dada, do jeito
-  // que o lançamento vai contar quando for feito: PIX e outras no próprio mês,
-  // crédito na fatura do ciclo.
-  function contasComprometidas(competencia) {
+  // Contas fixas do mês ainda sem lançamento, as mesmas da tela Contas fixas
+  // daquele mês (no crédito, as do ciclo que abre nele), cada uma na sua categoria.
+  function contasComprometidas(mes) {
     if (!contasLoaded || contasLoadError) return [];
-    const pendentes = (mes, filtro) => (mes ? contasDoMes(mes) : [])
-      .filter((conta) => filtro(conta) && !contaBaixa(conta.id, mes) && Number(conta.valor) > 0);
-    return [
-      ...pendentes(competencia, (conta) => conta.forma !== "NUBANK"),
-      ...pendentes(cicloMesDaFatura(competencia), (conta) => conta.forma === "NUBANK")
-    ];
+    return contasDoMes(mes).filter((conta) => !contaBaixa(conta.id, mes) && Number(conta.valor) > 0);
   }
 
   // Contas fixas no crédito que ainda vão cair nesta fatura (sem lançamento ainda).
